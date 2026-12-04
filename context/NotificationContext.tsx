@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
-import { Alert, Platform, Linking, AppState, AppStateStatus } from 'react-native';
+import { Alert, Platform, Linking, AppState, AppStateStatus, DeviceEventEmitter } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Constants from 'expo-constants';
 import { router } from 'expo-router';
@@ -103,7 +103,7 @@ export const NotificationProvider = ({ children }: { children: React.ReactNode }
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [expoPushToken, setExpoPushToken] = useState<string | null>(null);
-  const listenerRegistered = useRef(false);
+  const shownNotificationIdsRef = useRef<Set<string>>(new Set());
   const lastRegisteredTokenRef = useRef<string | null>(null);
   const isRegisteringTokenRef = useRef(false);
 
@@ -210,11 +210,14 @@ export const NotificationProvider = ({ children }: { children: React.ReactNode }
         return;
       }
 
-      // 3. Obtain Expo Push Token using real EAS projectId
+      // 3. Obtain Expo Push Token + Native FCM/APNs Device Token
       const projectId =
         Constants?.expoConfig?.extra?.eas?.projectId ??
         Constants?.easConfig?.projectId ??
         '700a805a-f330-491e-bbef-7be4cf40a047';
+
+      let pushToken: string | null = null;
+      let fcmToken: string | null = null;
 
       try {
         let tokenResult: any = null;
@@ -227,29 +230,48 @@ export const NotificationProvider = ({ children }: { children: React.ReactNode }
           tokenResult = await Notifications?.getExpoPushTokenAsync?.();
         }
 
-        const pushToken = tokenResult?.data;
-        console.log('[Notifications] Push Token obtained:', pushToken);
+        pushToken = tokenResult?.data || null;
         if (pushToken) {
+          console.log('[Notifications] Expo Push Token obtained:', pushToken);
           setExpoPushToken(pushToken);
           await AsyncStorage.setItem('expoPushToken', pushToken);
         }
+      } catch (tokenErr) {
+        console.warn('[Notifications] Failed to obtain Expo push token:', tokenErr);
+      }
 
-        // 4. Send token to backend if user is logged in
-        const tokenToSend = pushToken || (await AsyncStorage.getItem('expoPushToken'));
-        if (tokenToSend) {
-          const accessToken = await AsyncStorage.getItem('accessToken');
-          if (accessToken && lastRegisteredTokenRef.current !== tokenToSend) {
-            try {
-              await api.post('/notifications/register-push-token', { pushToken: tokenToSend });
-              lastRegisteredTokenRef.current = tokenToSend;
-              console.log('[Notifications] Push token successfully registered on backend:', tokenToSend);
-            } catch (apiErr) {
-              console.warn('[Notifications] Failed to send push token to backend:', apiErr);
-            }
+      try {
+        const deviceTokenResult = await Notifications?.getDevicePushTokenAsync?.();
+        const rawFcm = deviceTokenResult?.data;
+        if (rawFcm && typeof rawFcm === 'string') {
+          fcmToken = rawFcm;
+          console.log('[Notifications] Native Device Push Token obtained:', rawFcm.substring(0, 20) + '...');
+          await AsyncStorage.setItem('fcmPushToken', rawFcm);
+        }
+      } catch (deviceErr) {
+        console.warn('[Notifications] Failed to obtain native device push token:', deviceErr);
+      }
+
+      // 4. Send token(s) to backend if user is logged in
+      const expoToSend = pushToken || (await AsyncStorage.getItem('expoPushToken'));
+      const fcmToSend = fcmToken || (await AsyncStorage.getItem('fcmPushToken'));
+      const combinedKey = `${expoToSend || ''}|${fcmToSend || ''}`;
+
+      if (expoToSend || fcmToSend) {
+        const accessToken = await AsyncStorage.getItem('accessToken');
+        if (accessToken && lastRegisteredTokenRef.current !== combinedKey) {
+          try {
+            await api.post('/notifications/register-push-token', {
+              pushToken: expoToSend || undefined,
+              fcmToken: fcmToSend || undefined,
+              platform: Platform.OS,
+            });
+            lastRegisteredTokenRef.current = combinedKey;
+            console.log('[Notifications] Push tokens registered on backend');
+          } catch (apiErr) {
+            console.warn('[Notifications] Failed to send push token to backend:', apiErr);
           }
         }
-      } catch (tokenErr) {
-        console.warn('[Notifications] Failed to obtain push token:', tokenErr);
       }
     } catch (err) {
       console.warn('[Notifications] registerPushTokenWithBackend error:', err);
@@ -263,6 +285,17 @@ export const NotificationProvider = ({ children }: { children: React.ReactNode }
     setupAndroidChannel();
     registerPushTokenWithBackend();
   }, [registerPushTokenWithBackend]);
+
+  // ── Reset state on Logout ──────────────
+  useEffect(() => {
+    const logoutSub = DeviceEventEmitter.addListener('app:logout', () => {
+      lastRegisteredTokenRef.current = null;
+      shownNotificationIdsRef.current.clear();
+      setNotifications([]);
+      setUnreadCount(0);
+    });
+    return () => logoutSub.remove();
+  }, []);
 
   // ── Re-sync on AppState foreground transition ──────────────
   useEffect(() => {
@@ -279,113 +312,134 @@ export const NotificationProvider = ({ children }: { children: React.ReactNode }
     };
   }, [fetchUnreadCount, registerPushTokenWithBackend]);
 
-  // ── Handle Tap on Push Notification (Foreground / Background / Killed) ──
+  // ── Track Foreground Remote Notifications & Handle Taps (Foreground / Background / Killed) ──
   useEffect(() => {
-    if (Platform.OS === 'web' || !Notifications?.addNotificationResponseReceivedListener) return;
+    if (Platform.OS === 'web') return;
 
-    let responseSubscription: any;
-    try {
-      responseSubscription = Notifications.addNotificationResponseReceivedListener((response: any) => {
-        setTimeout(() => {
-          try {
-            const data = response?.notification?.request?.content?.data;
-            if (data?.room_id || data?.send_id || data?.card_id) {
-              router.push('/(tabs)');
-              const { DeviceEventEmitter } = require('react-native');
-              DeviceEventEmitter.emit('app:openCardSend', data);
-            } else {
-              router.push('/notifications');
-            }
-          } catch (err) {
-            console.warn('[Notifications] notification tap navigation error:', err);
+    const handleTapData = (data: any) => {
+      setTimeout(() => {
+        try {
+          if (data?.room_id || data?.send_id || data?.card_id) {
+            router.push('/(tabs)');
+            DeviceEventEmitter.emit('app:openCardSend', data);
+          } else {
+            router.push('/notifications');
           }
-        }, 500);
-      });
+        } catch (err) {
+          console.warn('[Notifications] notification tap navigation error:', err);
+        }
+      }, 500);
+    };
+
+    let receivedSubscription: any;
+    let responseSubscription: any;
+
+    try {
+      if (Notifications?.addNotificationReceivedListener) {
+        receivedSubscription = Notifications.addNotificationReceivedListener((event: any) => {
+          const notifId = event?.request?.content?.data?.notification_id;
+          if (notifId) {
+            shownNotificationIdsRef.current.add(String(notifId));
+          }
+          fetchUnreadCount();
+        });
+      }
+
+      if (Notifications?.addNotificationResponseReceivedListener) {
+        responseSubscription = Notifications.addNotificationResponseReceivedListener((response: any) => {
+          handleTapData(response?.notification?.request?.content?.data);
+        });
+      }
+
+      // Cold-start tap when app was completely killed
+      if (Notifications?.getLastNotificationResponseAsync) {
+        Notifications.getLastNotificationResponseAsync()
+          .then((lastResponse: any) => {
+            if (lastResponse) {
+              handleTapData(lastResponse?.notification?.request?.content?.data);
+            }
+          })
+          .catch(() => {});
+      }
     } catch (subErr) {
-      console.warn('[Notifications] addNotificationResponseReceivedListener error:', subErr);
+      console.warn('[Notifications] notification listener setup error:', subErr);
     }
 
     return () => {
-      if (responseSubscription?.remove) {
-        responseSubscription.remove();
-      }
+      receivedSubscription?.remove?.();
+      responseSubscription?.remove?.();
     };
-  }, []);
+  }, [fetchUnreadCount]);
 
-  // ── Socket: listen for new_notification event (foreground live count & system tray notification) ──
+  // ── Socket: listen for new_notification & notification_count across full session lifecycle ──
   useEffect(() => {
-    let interval: ReturnType<typeof setInterval>;
-    let attempts = 0;
+    const handleNewNotification = async (notification: AppNotification) => {
+      if (!notification) return;
+      console.log('[NotificationContext] new_notification received:', notification);
 
-    const setupSocketListener = () => {
-      const socket = GameSocket.socket;
-      if (!socket || listenerRegistered.current) return;
-
-      socket.on('new_notification', async (notification: AppNotification) => {
-        console.log('[NotificationContext] new_notification received:', notification);
-
-        // Prepend to in-app list (prevent duplicates)
-        setNotifications(prev => {
-          if (prev.some(n => n.id === notification.id)) return prev;
-          return [notification, ...prev];
-        });
-
-        // Bump unread count
-        setUnreadCount(prev => prev + 1);
-
-        // Display in Android/iOS system notification bar!
-        if (Notifications?.scheduleNotificationAsync) {
-          try {
-            await Notifications.scheduleNotificationAsync({
-              content: {
-                title: notification.title || 'SoulShuffle',
-                body: notification.body || 'You received a new card update!',
-                data: notification.data || {},
-                channelId: 'default',
-                sound: 'default',
-                badge: 1,
-              },
-              trigger: null, // Display immediately in system tray
-            });
-          } catch (localErr) {
-            console.warn('[NotificationContext] Failed to post local notification:', localErr);
-          }
-        }
-
-        // Trigger beautiful in-app modal if it's a stolen penalty card
-        if (notification.type === 'PENALTY_CARD_STOLEN' && notification.data) {
-          const { DeviceEventEmitter } = require('react-native');
-          DeviceEventEmitter.emit('app:showPenaltyGift', notification.data);
-        }
+      // Prepend to in-app list (prevent duplicates)
+      setNotifications(prev => {
+        if (prev.some(n => n.id === notification.id)) return prev;
+        return [notification, ...prev];
       });
 
-      listenerRegistered.current = true;
-      if (interval) clearInterval(interval);
+      // Bump unread count
+      setUnreadCount(prev => prev + 1);
+
+      // Display in Android/iOS system notification bar if not already shown by remote push
+      const notifIdStr = notification.id ? String(notification.id) : '';
+      const alreadyShownByPush = notifIdStr && shownNotificationIdsRef.current.has(notifIdStr);
+
+      if (!alreadyShownByPush && Notifications?.scheduleNotificationAsync) {
+        if (notifIdStr) shownNotificationIdsRef.current.add(notifIdStr);
+        try {
+          await setupAndroidChannel();
+          await Notifications.scheduleNotificationAsync({
+            content: {
+              title: notification.title || 'SoulShuffle',
+              body: notification.body || 'You received a new card update!',
+              data: { ...(notification.data || {}), notification_id: notification.id },
+              sound: 'default',
+              priority: Notifications?.AndroidNotificationPriority?.MAX ?? 'max',
+              badge: 1,
+            },
+            trigger: Platform.OS === 'android' ? { channelId: 'default' } : null,
+          });
+        } catch (localErr) {
+          console.warn('[NotificationContext] Failed to post local notification:', localErr);
+        }
+      }
+
+      // Trigger beautiful in-app modal if it's a stolen penalty card
+      if (notification.type === 'PENALTY_CARD_STOLEN' && notification.data) {
+        DeviceEventEmitter.emit('app:showPenaltyGift', notification.data);
+      }
     };
 
-    // Try immediately, then poll every 2s until socket is ready (max 15 attempts / 30s)
-    setupSocketListener();
-    interval = setInterval(() => {
-      attempts++;
-      if (GameSocket.socket && !listenerRegistered.current) {
-        setupSocketListener();
+    const handleNotificationCount = (payload: { unread_count?: number }) => {
+      if (typeof payload?.unread_count === 'number') {
+        setUnreadCount(payload.unread_count);
       }
-      if (listenerRegistered.current || attempts >= 15) {
-        clearInterval(interval);
-      }
-    }, 2000);
+    };
+
+    const handleSocketConnected = () => {
+      fetchUnreadCount();
+      registerPushTokenWithBackend();
+    };
+
+    GameSocket.on('new_notification', handleNewNotification);
+    GameSocket.on('notification_count', handleNotificationCount);
+    GameSocket.on('socket_connected', handleSocketConnected);
 
     // Fetch initial unread count
     fetchUnreadCount();
 
     return () => {
-      clearInterval(interval);
-      if (GameSocket.socket) {
-        GameSocket.socket.off('new_notification');
-      }
-      listenerRegistered.current = false;
+      GameSocket.off('new_notification', handleNewNotification);
+      GameSocket.off('notification_count', handleNotificationCount);
+      GameSocket.off('socket_connected', handleSocketConnected);
     };
-  }, [fetchUnreadCount]);
+  }, [fetchUnreadCount, registerPushTokenWithBackend]);
 
   // Send instant test notification (tests both backend push and Android local tray)
   const sendTestNotification = useCallback(async () => {
@@ -398,15 +452,16 @@ export const NotificationProvider = ({ children }: { children: React.ReactNode }
 
       // 2. Also trigger instant notification directly in device notification bar
       if (Notifications?.scheduleNotificationAsync) {
+        await setupAndroidChannel();
         await Notifications.scheduleNotificationAsync({
           content: {
             title: 'SoulShuffle Notification Bar 🔔',
             body: 'If you see this in your notification bar, permissions & system tray are working!',
             sound: 'default',
-            channelId: 'default',
+            priority: Notifications?.AndroidNotificationPriority?.MAX ?? 'max',
             badge: 1,
           },
-          trigger: null,
+          trigger: Platform.OS === 'android' ? { channelId: 'default' } : null,
         });
       }
     } catch (e) {

@@ -166,6 +166,10 @@ export const resetPassword = async (email: string, otp: string, newPassword: str
 // ── LOGOUT ───────────────────────────────────────────────
 export const logout = async () => {
   setMemoryToken(null);
+  try {
+    const GameSocket = require('./socketService').default;
+    GameSocket?.disconnect?.();
+  } catch {}
   await AsyncStorage.clear();
 };
 

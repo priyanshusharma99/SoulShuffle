@@ -193,12 +193,18 @@ export default function Sidebar() {
       Promise.allSettled([
         // RevenueCat logout (clear customer session)
         RevenueCatService.logout().catch(() => {}),
-        // Unregister push token from AWS (non-blocking)
+        // Unregister push tokens from AWS (non-blocking)
         (async () => {
           try {
-            const currentPushToken = await AsyncStorage.getItem('expoPushToken');
-            if (currentPushToken) {
-              await api.post('/notifications/unregister-push-token', { pushToken: currentPushToken });
+            const [currentPushToken, currentFcmToken] = await Promise.all([
+              AsyncStorage.getItem('expoPushToken'),
+              AsyncStorage.getItem('fcmPushToken'),
+            ]);
+            if (currentPushToken || currentFcmToken) {
+              await api.post('/notifications/unregister-push-token', {
+                pushToken: currentPushToken || undefined,
+                fcmToken: currentFcmToken || undefined,
+              });
             }
           } catch {}
         })(),

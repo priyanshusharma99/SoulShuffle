@@ -42,6 +42,8 @@ class GameSocket {
         if (this.currentRoomCode) {
           this.socket?.emit('join_room', this.currentRoomCode);
         }
+        const cbs = this.callbacks['socket_connected'] || [];
+        cbs.forEach(cb => cb());
       });
 
       this.socket.on('connect_error', async (err) => {
@@ -103,6 +105,17 @@ class GameSocket {
       // ── Partner Avatar Updated Listener ──
       this.socket.on('partner_avatar_updated', (payload) => {
         const cbs = this.callbacks['partner_avatar_updated'] || [];
+        cbs.forEach(cb => cb(payload));
+      });
+
+      // ── In-App Notifications & Unread Badge Listeners ──
+      this.socket.on('new_notification', (payload) => {
+        const cbs = this.callbacks['new_notification'] || [];
+        cbs.forEach(cb => cb(payload));
+      });
+
+      this.socket.on('notification_count', (payload) => {
+        const cbs = this.callbacks['notification_count'] || [];
         cbs.forEach(cb => cb(payload));
       });
 
