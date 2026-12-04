@@ -557,10 +557,7 @@ export default function StoreScreen() {
     <View
       style={{ flex: 1, backgroundColor: isDark ? '#0F0608' : '#fdfaf9', paddingTop: insets.top }}
     >
-      <StatusBar
-        barStyle={isDark ? 'light-content' : 'dark-content'}
-        backgroundColor={isDark ? '#0F0608' : '#fdfaf9'}
-      />
+      <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
 
       <ScrollView
         showsVerticalScrollIndicator={false}

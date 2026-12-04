@@ -1478,10 +1478,7 @@ export default function Dashboard() {
         edges={["top", "left", "right"]}
       >
         {/* Status bar configuration */}
-        <StatusBar
-          barStyle={isDark ? "light-content" : "dark-content"}
-          backgroundColor={isDark ? "#0e0609" : "#FFFFFF"}
-        />
+        <StatusBar barStyle={isDark ? "light-content" : "dark-content"} />
 
         {/* ═══════════════════════════════════════════════════════
           ROOM CREATE / JOIN OVERLAY

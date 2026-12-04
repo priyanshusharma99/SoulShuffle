@@ -1060,10 +1060,7 @@ const deduplicateChallenges = (items: SentChallenge[]): SentChallenge[] => {
       style={{ flex: 1, backgroundColor: isDark ? '#0B0507' : '#FBF7F8' }}
       edges={['top', 'left', 'right']}
     >
-      <StatusBar
-        barStyle={isDark ? 'light-content' : 'dark-content'}
-        backgroundColor={isDark ? '#0B0507' : '#FBF7F8'}
-      />
+      <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
 
       {/* ── TOP APP BAR ── */}
       <View

@@ -492,7 +492,7 @@ export default function Questionnaire() {
         className="flex-1 bg-[#0B0508] items-center justify-center"
         style={{ paddingTop: Platform.OS === 'android' ? StatusBar.currentHeight : 0 }}
       >
-        <StatusBar barStyle="light-content" backgroundColor="#0B0508" />
+        <StatusBar barStyle="light-content" />
         <View className="bg-[#1A0B13] w-20 h-20 rounded-2xl items-center justify-center mb-6 border border-rose-500/20 shadow-lg shadow-rose-950/50">
           <Text className="text-4xl">💕</Text>
         </View>
@@ -511,7 +511,7 @@ export default function Questionnaire() {
         className="flex-1 bg-[#0B0508] items-center justify-center px-8"
         style={{ paddingTop: Platform.OS === 'android' ? StatusBar.currentHeight : 0 }}
       >
-        <StatusBar barStyle="light-content" backgroundColor="#0B0508" />
+        <StatusBar barStyle="light-content" />
         <View className="bg-[#1A0B13] w-20 h-20 rounded-2xl items-center justify-center mb-6 border border-rose-500/20 shadow-lg shadow-rose-950/50">
           <Ionicons name="alert-circle-outline" size={40} color="#FF2D55" />
         </View>
@@ -546,7 +546,7 @@ export default function Questionnaire() {
       className="flex-1 bg-[#0B0508]"
       style={{ paddingTop: Platform.OS === 'android' ? StatusBar.currentHeight : 0 }}
     >
-      <StatusBar barStyle="light-content" backgroundColor="#0B0508" />
+      <StatusBar barStyle="light-content" />
 
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
