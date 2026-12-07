@@ -94,7 +94,7 @@ const Index = () => {
                         }}
                     >
                         <Image 
-                            source={require('@/assets/images/couple_beach_sunset.jpg')} 
+                            source={require('@/assets/images/onboarding_1.webp')} 
                             style={{ width: '100%', height: '100%' }} 
                             resizeMode="cover" 
                         />
@@ -119,16 +119,16 @@ const Index = () => {
                     </View>
 
                     <View className="absolute w-8 h-8 rounded-full border border-[#FF296D]/50 overflow-hidden" style={{ top: '8%', right: '8%' }}>
-                        <Image source={require('@/assets/images/couple_wildflower_sunset.jpg')} style={{ width: '100%', height: '100%' }} />
+                        <Image source={require('@/assets/images/onboarding_2.webp')} style={{ width: '100%', height: '100%' }} />
                     </View>
                     <View className="absolute w-8 h-8 rounded-full border border-[#FF296D]/50 overflow-hidden" style={{ bottom: '8%', right: '8%' }}>
-                        <Image source={require('@/assets/images/couple_cover.jpeg')} style={{ width: '100%', height: '100%' }} />
+                        <Image source={require('@/assets/images/onboarding_3.webp')} style={{ width: '100%', height: '100%' }} />
                     </View>
                     <View className="absolute w-8 h-8 rounded-full border border-[#FF296D]/50 overflow-hidden" style={{ bottom: '8%', left: '8%' }}>
-                        <Image source={require('@/assets/images/sunset_picnic.jpeg')} style={{ width: '100%', height: '100%' }} />
+                        <Image source={require('@/assets/images/onboarding_4.webp')} style={{ width: '100%', height: '100%' }} />
                     </View>
                     <View className="absolute w-8 h-8 rounded-full border border-[#FF296D]/50 overflow-hidden" style={{ top: '8%', left: '8%' }}>
-                        <Image source={require('@/assets/images/bundle_romantic.jpg')} style={{ width: '100%', height: '100%' }} />
+                        <Image source={require('@/assets/images/onboarding_5.webp')} style={{ width: '100%', height: '100%' }} />
                     </View>
                 </View>
             </View>

@@ -1,95 +1,116 @@
-import React, { useState, useRef, useCallback } from 'react';
+import React, { useState, useRef, useCallback, useEffect } from 'react';
 import {
   View,
   Text,
   ScrollView,
   TouchableOpacity,
-  Image,
   Dimensions,
   StyleSheet,
   StatusBar,
   NativeSyntheticEvent,
   NativeScrollEvent,
+  ActivityIndicator,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
+import { Image as ExpoImage } from 'expo-image';
+import { Asset } from 'expo-asset';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Haptics from 'expo-haptics';
-import * as Clipboard from 'expo-clipboard';
-import { useColorScheme } from '@/hooks/use-color-scheme';
 
 const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
 
-// Local High-Res Couple Photography Assets
-const coupleBeach = require('@/assets/images/couple_beach_sunset.jpg');
-const bundleSpicy = require('@/assets/images/bundle_spicy.jpg');
-const coupleDinner = require('@/assets/images/couple_cooking_dinner.jpg');
-const couplePicnic = require('@/assets/images/sunset_picnic.jpeg');
+// Bundled KB-compressed high-quality WebP couple photography assets
+const ONBOARDING_IMAGES = [
+  require('@/assets/images/onboarding_1.webp'),
+  require('@/assets/images/onboarding_2.webp'),
+  require('@/assets/images/onboarding_3.webp'),
+  require('@/assets/images/onboarding_4.webp'),
+  require('@/assets/images/onboarding_5.webp'),
+];
 
 interface Slide {
   id: string;
-  step: string;
-  title: string;
-  highlight: string;
+  tag: string;
+  titleLine1: string;
+  titleLine2Highlight?: string;
+  highlightOnLine1?: string;
   subtitle: string;
   image: any;
-  tag: string;
 }
 
 const SLIDES: Slide[] = [
   {
-    id: 'pair',
-    step: '01',
-    title: 'Pair in',
-    highlight: 'Seconds',
-    subtitle: 'Share your 6-digit code. Once joined, your private couple room syncs in real time.',
-    image: coupleBeach,
-    tag: 'PRIVATE ROOM',
+    id: 'for-two',
+    tag: '01 • FOR THE TWO OF YOU',
+    titleLine1: 'Play Together.',
+    highlightOnLine1: 'Grow',
+    titleLine2Highlight: 'Closer.',
+    subtitle:
+      'A fun card game for couples. Some cards make you laugh, some help you truly understand each other.',
+    image: ONBOARDING_IMAGES[0],
   },
   {
-    id: 'dares',
-    step: '02',
-    title: 'Send Daily',
-    highlight: 'Dares',
-    subtitle: 'Choose from mild to extra spicy cards, set a countdown deadline, and send.',
-    image: bundleSpicy,
-    tag: 'SPICE LEVELS',
+    id: 'send-card',
+    tag: '02 • SEND A CARD',
+    titleLine1: 'Send a',
+    highlightOnLine1: 'Card',
+    subtitle:
+      'Pick a card from your deck, add a personal note if you like, and send it to your partner.',
+    image: ONBOARDING_IMAGES[1],
   },
   {
-    id: 'deflect',
-    step: '03',
-    title: 'Complete or',
-    highlight: 'Deflect',
-    subtitle: 'Complete dares to earn coins together, or play a Deflect card to pass without pressure.',
-    image: coupleDinner,
-    tag: 'NO PRESSURE',
+    id: 'complete-deflect',
+    tag: '03 • NO PRESSURE',
+    titleLine1: 'Complete or',
+    highlightOnLine1: 'Deflect',
+    subtitle:
+      "Do the card and your partner confirms it's done. Not feeling it? Play a Deflect card to pass.",
+    image: ONBOARDING_IMAGES[2],
   },
   {
-    id: 'coin',
-    step: '04',
-    title: 'Flip to',
-    highlight: 'Decide',
-    subtitle: "Can't agree on what to eat or watch? Flip the coin to make quick decisions together.",
-    image: couplePicnic,
-    tag: 'COUPLE GAMES',
+    id: 'start-free',
+    tag: '04 • FREE TO PLAY',
+    titleLine1: 'Start',
+    highlightOnLine1: 'Free',
+    subtitle: 'Play free games as often as you like. No payment details needed.',
+    image: ONBOARDING_IMAGES[3],
+  },
+  {
+    id: 'private-room',
+    tag: '05 • PRIVATE ROOM',
+    titleLine1: 'Your First Card',
+    highlightOnLine1: 'Is',
+    titleLine2Highlight: 'Waiting',
+    subtitle:
+      'Share your room code with your partner. The moment they join, your first game begins.',
+    image: ONBOARDING_IMAGES[4],
   },
 ];
 
 export default function WelcomeGuide() {
   const { from } = useLocalSearchParams<{ from?: string }>();
-  const isFromMenu = from === 'menu' || from === 'settings' || from === 'home' || from === 'sidebar' || from === 'dares';
-  const colorScheme = useColorScheme();
-  const isDark = colorScheme === 'dark';
+  const isFromMenu =
+    from === 'menu' || from === 'settings' || from === 'home' || from === 'sidebar' || from === 'dares';
 
   const [currentIndex, setCurrentIndex] = useState(0);
+  const [assetsReady, setAssetsReady] = useState(false);
   const scrollRef = useRef<ScrollView>(null);
 
-  // Interactive micro-states
-  const [copiedCode, setCopiedCode] = useState(false);
-  const [coinSide, setCoinSide] = useState<'HEADS' | 'TAILS'>('HEADS');
-  const [selectedSpice, setSelectedSpice] = useState<'Mild' | 'Spicy'>('Spicy');
+  // Guarantee all 5 images are decoded/loaded before showing intro slides
+  useEffect(() => {
+    let mounted = true;
+    Asset.loadAsync(ONBOARDING_IMAGES)
+      .catch(() => {})
+      .finally(() => {
+        if (mounted) setAssetsReady(true);
+      });
+    return () => {
+      mounted = false;
+    };
+  }, []);
 
   const triggerHaptic = (style: Haptics.ImpactFeedbackStyle = Haptics.ImpactFeedbackStyle.Light) => {
     try {
@@ -97,13 +118,16 @@ export default function WelcomeGuide() {
     } catch {}
   };
 
-  const handleScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
-    const offsetX = event.nativeEvent.contentOffset.x;
-    const page = Math.round(offsetX / SCREEN_WIDTH);
-    if (page !== currentIndex && page >= 0 && page < SLIDES.length) {
-      setCurrentIndex(page);
-    }
-  }, [currentIndex]);
+  const handleScroll = useCallback(
+    (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+      const offsetX = event.nativeEvent.contentOffset.x;
+      const page = Math.round(offsetX / SCREEN_WIDTH);
+      if (page !== currentIndex && page >= 0 && page < SLIDES.length) {
+        setCurrentIndex(page);
+      }
+    },
+    [currentIndex]
+  );
 
   const scrollToSlide = (index: number) => {
     triggerHaptic(Haptics.ImpactFeedbackStyle.Light);
@@ -135,47 +159,41 @@ export default function WelcomeGuide() {
     }
   };
 
-  const handleCopyCode = async () => {
-    triggerHaptic(Haptics.ImpactFeedbackStyle.Medium);
-    await Clipboard.setStringAsync('SOUL24');
-    setCopiedCode(true);
-    setTimeout(() => setCopiedCode(false), 2000);
-  };
+  const photoHeight = Math.min(Math.max(SCREEN_HEIGHT * 0.42, 290), 370);
+  const isLastSlide = currentIndex === SLIDES.length - 1;
 
-  const handleFlipCoin = () => {
-    triggerHaptic(Haptics.ImpactFeedbackStyle.Medium);
-    setCoinSide((prev) => (prev === 'HEADS' ? 'TAILS' : 'HEADS'));
-  };
-
-  const bg = isDark ? '#0A0407' : '#FFFFFF';
-  const primaryText = isDark ? '#FFFFFF' : '#111827';
-  const secondaryText = isDark ? '#9CA3AF' : '#6B7280';
-  const cardBg = isDark ? 'rgba(25, 12, 18, 0.85)' : '#F9F5F7';
-  const cardBorder = isDark ? 'rgba(255, 41, 109, 0.2)' : 'rgba(0, 0, 0, 0.06)';
-
-  const photoHeight = Math.min(SCREEN_HEIGHT * 0.40, 320);
+  if (!assetsReady) {
+    return (
+      <SafeAreaView edges={['top', 'bottom', 'left', 'right']} style={[styles.container, styles.loaderCenter]}>
+        <StatusBar barStyle="light-content" />
+        <ActivityIndicator size="large" color="#FF296D" />
+      </SafeAreaView>
+    );
+  }
 
   return (
-    <SafeAreaView edges={['top', 'bottom', 'left', 'right']} style={[styles.container, { backgroundColor: bg }]}>
-      <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
+    <SafeAreaView edges={['top', 'bottom', 'left', 'right']} style={styles.container}>
+      <StatusBar barStyle="light-content" />
 
-      {/* Top Header */}
+      {/* Top Header (Matches PDF) */}
       <View style={styles.topBar}>
         <View style={styles.brandRow}>
-          <Ionicons name="infinite" size={20} color="#FF296D" style={{ transform: [{ rotate: '-15deg' }] }} />
-          <Text style={[styles.brandText, { color: primaryText }]}>
+          <Ionicons name="infinite" size={24} color="#FF296D" />
+          <Text style={styles.brandText}>
             Soul<Text style={{ color: '#FF296D' }}>Shuffle</Text>
           </Text>
         </View>
 
-        <TouchableOpacity onPress={handleComplete} hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}>
-          <Text style={styles.skipText}>
-            {currentIndex === SLIDES.length - 1 ? 'Done' : 'Skip'}
-          </Text>
-        </TouchableOpacity>
+        {!isLastSlide ? (
+          <TouchableOpacity onPress={handleComplete} hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}>
+            <Text style={styles.skipText}>Skip</Text>
+          </TouchableOpacity>
+        ) : (
+          <View style={{ width: 32 }} />
+        )}
       </View>
 
-      {/* Paged Content Carousel */}
+      {/* Paged 5-Slide Carousel */}
       <ScrollView
         ref={scrollRef}
         horizontal
@@ -185,209 +203,125 @@ export default function WelcomeGuide() {
         scrollEventThrottle={16}
         style={{ flex: 1 }}
       >
-        {/* ──────── SLIDE 1: PAIR IN SECONDS ──────── */}
-        <View style={[styles.slide, { width: SCREEN_WIDTH }]}>
-          <View style={styles.slideContent}>
-            {/* Hero Photo with Floating UI */}
-            <View style={[styles.photoCard, { height: photoHeight }]}>
-              <Image source={coupleBeach} style={styles.photo} resizeMode="cover" />
-              <LinearGradient
-                colors={['transparent', 'rgba(10, 4, 7, 0.85)']}
-                style={styles.photoGradient}
-              />
+        {SLIDES.map((slide, idx) => (
+          <View key={slide.id} style={[styles.slide, { width: SCREEN_WIDTH }]}>
+            <View style={styles.slideContent}>
+              {/* Hero Photo Card */}
+              <View style={[styles.photoCard, { height: photoHeight }]}>
+                <ExpoImage
+                  source={slide.image}
+                  style={styles.photo}
+                  contentFit="cover"
+                  transition={0}
+                  cachePolicy="memory-disk"
+                />
+                <LinearGradient
+                  colors={['transparent', 'rgba(11, 5, 8, 0.78)']}
+                  style={styles.photoGradient}
+                />
 
-              {/* Floating Room Code Interactive Pill */}
-              <View style={[styles.floatingGlassCard, { backgroundColor: cardBg, borderColor: cardBorder }]}>
-                <View>
-                  <Text style={styles.glassLabel}>ROOM CODE</Text>
-                  <Text style={styles.glassCode}>SOUL24</Text>
-                </View>
-                <TouchableOpacity onPress={handleCopyCode} style={styles.copyPill}>
-                  <Ionicons name={copiedCode ? 'checkmark' : 'copy-outline'} size={14} color="#FFF" />
-                  <Text style={styles.copyPillText}>{copiedCode ? 'Copied' : 'Copy'}</Text>
-                </TouchableOpacity>
-              </View>
-            </View>
+                {/* Slide-specific floating UI overlay matching PDF */}
+                {idx === 0 && (
+                  <View style={styles.dualTiltRow}>
+                    <View style={[styles.tiltCard, styles.tiltCardLeft]}>
+                      <View style={[styles.catBadge, { backgroundColor: 'rgba(20, 48, 45, 0.95)' }]}>
+                        <Text style={[styles.catBadgeText, { color: '#5EEAD4' }]}>Play &amp; Silly</Text>
+                      </View>
+                      <Text style={styles.tiltCardTitle} numberOfLines={2}>
+                        First to Laugh
+                      </Text>
+                    </View>
 
-            {/* Concise Typography */}
-            <View style={styles.textSection}>
-              <View style={styles.tagPill}>
-                <Text style={styles.tagPillText}>01 • {SLIDES[0].tag}</Text>
-              </View>
-              <Text style={[styles.title, { color: primaryText }]}>
-                {SLIDES[0].title} <Text style={{ color: '#FF296D' }}>{SLIDES[0].highlight}</Text>
-              </Text>
-              <Text style={[styles.subtitle, { color: secondaryText }]}>
-                {SLIDES[0].subtitle}
-              </Text>
-            </View>
-          </View>
-        </View>
-
-        {/* ──────── SLIDE 2: DAILY DARES ──────── */}
-        <View style={[styles.slide, { width: SCREEN_WIDTH }]}>
-          <View style={styles.slideContent}>
-            {/* Hero Photo with Floating UI */}
-            <View style={[styles.photoCard, { height: photoHeight }]}>
-              <Image source={bundleSpicy} style={styles.photo} resizeMode="cover" />
-              <LinearGradient
-                colors={['transparent', 'rgba(10, 4, 7, 0.85)']}
-                style={styles.photoGradient}
-              />
-
-              {/* Floating Dare Preview Card */}
-              <View style={[styles.floatingGlassCard, { backgroundColor: cardBg, borderColor: cardBorder, flexDirection: 'column', alignItems: 'stretch' }]}>
-                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-                  {/* Interactive toggle */}
-                  <View style={{ flexDirection: 'row', gap: 6 }}>
-                    <TouchableOpacity
-                      onPress={() => {
-                        triggerHaptic();
-                        setSelectedSpice('Mild');
-                      }}
-                      style={[styles.spiceToggle, selectedSpice === 'Mild' && styles.spiceToggleActive]}
-                    >
-                      <Text style={[styles.spiceToggleText, selectedSpice === 'Mild' && { color: '#FFF' }]}>Mild</Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                      onPress={() => {
-                        triggerHaptic();
-                        setSelectedSpice('Spicy');
-                      }}
-                      style={[styles.spiceToggle, selectedSpice === 'Spicy' && styles.spiceToggleActive]}
-                    >
-                      <Text style={[styles.spiceToggleText, selectedSpice === 'Spicy' && { color: '#FFF' }]}>Spicy</Text>
-                    </TouchableOpacity>
+                    <View style={[styles.tiltCard, styles.tiltCardRight]}>
+                      <View style={[styles.catBadge, { backgroundColor: 'rgba(54, 41, 78, 0.95)' }]}>
+                        <Text style={[styles.catBadgeText, { color: '#C4B5FD' }]}>Know Me</Text>
+                      </View>
+                      <Text style={styles.tiltCardTitle} numberOfLines={2}>
+                        Story Swap
+                      </Text>
+                    </View>
                   </View>
-                  <Text style={styles.glassTimer}>24h limit</Text>
+                )}
+
+                {idx === 1 && (
+                  <View style={styles.sendOverlayCard}>
+                    <View style={styles.sendOverlayTopRow}>
+                      <View style={styles.flirtyPill}>
+                        <Text style={styles.flirtyPillText}>Flirty &amp; Romantic</Text>
+                      </View>
+                      <Text style={styles.respondTimeText}>24h to respond</Text>
+                    </View>
+                    <Text style={styles.sendCardTitle}>Love Letter Live</Text>
+                  </View>
+                )}
+
+                {idx === 2 && (
+                  <View style={styles.actionOverlayRow}>
+                    <View style={[styles.actionOverlayPill, styles.completeOverlayPill]}>
+                      <View style={styles.completeIconCircle}>
+                        <Ionicons name="checkmark" size={14} color="#FFFFFF" />
+                      </View>
+                      <Text style={styles.actionOverlayText}>Complete</Text>
+                    </View>
+
+                    <View style={[styles.actionOverlayPill, styles.deflectOverlayPill]}>
+                      <Ionicons name="shield" size={20} color="#A78BFA" />
+                      <Text style={styles.actionOverlayText}>Deflect</Text>
+                    </View>
+                  </View>
+                )}
+
+                {idx === 3 && (
+                  <View style={styles.freeOverlayCard}>
+                    <View style={styles.freeIconCircle}>
+                      <Ionicons name="infinite" size={20} color="#FF296D" />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.freeCardTitle}>Free games</Text>
+                      <Text style={styles.freeCardSub}>Play again anytime</Text>
+                    </View>
+                    <View style={styles.freeBadge}>
+                      <Text style={styles.freeBadgeText}>FREE</Text>
+                    </View>
+                  </View>
+                )}
+              </View>
+
+              {/* Step Pill & Typography */}
+              <View style={styles.textSection}>
+                <View style={styles.tagPill}>
+                  <Text style={styles.tagPillText}>{slide.tag}</Text>
                 </View>
 
-                <Text style={styles.darePreviewTitle}>
-                  {selectedSpice === 'Mild' ? 'Relaxing Neck Massage' : 'Slow Dance & Whisper'}
+                <Text style={styles.title}>
+                  {slide.titleLine1}{' '}
+                  {slide.highlightOnLine1 ? (
+                    <Text style={{ color: '#FF296D' }}>{slide.highlightOnLine1}</Text>
+                  ) : null}
+                  {slide.titleLine2Highlight ? (
+                    <Text style={{ color: '#FF296D' }}>{`\n${slide.titleLine2Highlight}`}</Text>
+                  ) : null}
                 </Text>
-              </View>
-            </View>
 
-            {/* Concise Typography */}
-            <View style={styles.textSection}>
-              <View style={styles.tagPill}>
-                <Text style={styles.tagPillText}>02 • {SLIDES[1].tag}</Text>
+                <Text style={styles.subtitle}>{slide.subtitle}</Text>
               </View>
-              <Text style={[styles.title, { color: primaryText }]}>
-                {SLIDES[1].title} <Text style={{ color: '#FF296D' }}>{SLIDES[1].highlight}</Text>
-              </Text>
-              <Text style={[styles.subtitle, { color: secondaryText }]}>
-                {SLIDES[1].subtitle}
-              </Text>
             </View>
           </View>
-        </View>
-
-        {/* ──────── SLIDE 3: COMPLETE OR DEFLECT ──────── */}
-        <View style={[styles.slide, { width: SCREEN_WIDTH }]}>
-          <View style={styles.slideContent}>
-            {/* Hero Photo with Floating UI */}
-            <View style={[styles.photoCard, { height: photoHeight }]}>
-              <Image source={coupleDinner} style={styles.photo} resizeMode="cover" />
-              <LinearGradient
-                colors={['transparent', 'rgba(10, 4, 7, 0.85)']}
-                style={styles.photoGradient}
-              />
-
-              {/* Dual Action Floating Pills */}
-              <View style={[styles.floatingDualRow]}>
-                <View style={[styles.dualPill, { backgroundColor: cardBg, borderColor: 'rgba(16, 185, 129, 0.4)' }]}>
-                  <Ionicons name="checkmark-circle" size={16} color="#10B981" />
-                  <Text style={styles.dualPillText}>Complete (+Coins)</Text>
-                </View>
-
-                <View style={[styles.dualPill, { backgroundColor: cardBg, borderColor: 'rgba(168, 85, 247, 0.4)' }]}>
-                  <Ionicons name="shield" size={16} color="#A855F7" />
-                  <Text style={styles.dualPillText}>Deflect (Pass)</Text>
-                </View>
-              </View>
-            </View>
-
-            {/* Concise Typography */}
-            <View style={styles.textSection}>
-              <View style={styles.tagPill}>
-                <Text style={styles.tagPillText}>03 • {SLIDES[2].tag}</Text>
-              </View>
-              <Text style={[styles.title, { color: primaryText }]}>
-                {SLIDES[2].title} <Text style={{ color: '#FF296D' }}>{SLIDES[2].highlight}</Text>
-              </Text>
-              <Text style={[styles.subtitle, { color: secondaryText }]}>
-                {SLIDES[2].subtitle}
-              </Text>
-            </View>
-          </View>
-        </View>
-
-        {/* ──────── SLIDE 4: COIN TOSS ──────── */}
-        <View style={[styles.slide, { width: SCREEN_WIDTH }]}>
-          <View style={styles.slideContent}>
-            {/* Hero Photo with Floating UI */}
-            <View style={[styles.photoCard, { height: photoHeight }]}>
-              <Image source={couplePicnic} style={styles.photo} resizeMode="cover" />
-              <LinearGradient
-                colors={['transparent', 'rgba(10, 4, 7, 0.85)']}
-                style={styles.photoGradient}
-              />
-
-              {/* Floating Interactive 3D Coin Badge */}
-              <TouchableOpacity
-                onPress={handleFlipCoin}
-                activeOpacity={0.85}
-                style={[styles.floatingCoinCard, { backgroundColor: cardBg, borderColor: cardBorder }]}
-              >
-                <View style={styles.metallicCoin}>
-                  <Text style={styles.coinLetter}>{coinSide === 'HEADS' ? 'H' : 'T'}</Text>
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.coinTitle}>{coinSide}</Text>
-                  <Text style={styles.coinDesc}>
-                    {coinSide === 'HEADS' ? 'You choose dinner tonight' : 'Partner chooses dinner tonight'}
-                  </Text>
-                </View>
-                <Ionicons name="swap-vertical" size={16} color="#FF296D" />
-              </TouchableOpacity>
-            </View>
-
-            {/* Concise Typography */}
-            <View style={styles.textSection}>
-              <View style={styles.tagPill}>
-                <Text style={styles.tagPillText}>04 • {SLIDES[3].tag}</Text>
-              </View>
-              <Text style={[styles.title, { color: primaryText }]}>
-                {SLIDES[3].title} <Text style={{ color: '#FF296D' }}>{SLIDES[3].highlight}</Text>
-              </Text>
-              <Text style={[styles.subtitle, { color: secondaryText }]}>
-                {SLIDES[3].subtitle}
-              </Text>
-            </View>
-          </View>
-        </View>
+        ))}
       </ScrollView>
 
       {/* Footer Navigation */}
-      <View style={[styles.footer, { borderTopColor: isDark ? 'rgba(255, 255, 255, 0.06)' : 'rgba(0, 0, 0, 0.05)' }]}>
-        {/* Progress Dots */}
+      <View style={styles.footer}>
         <View style={styles.dots}>
-          {SLIDES.map((_, i) => (
+          {SLIDES.map((s, i) => (
             <TouchableOpacity
-              key={i}
+              key={s.id}
               onPress={() => scrollToSlide(i)}
-              style={[
-                styles.dot,
-                i === currentIndex
-                  ? [styles.activeDot, { backgroundColor: '#FF296D' }]
-                  : { backgroundColor: isDark ? 'rgba(255,255,255,0.2)' : 'rgba(0,0,0,0.15)' },
-              ]}
+              style={[styles.dot, i === currentIndex ? styles.activeDot : styles.inactiveDot]}
             />
           ))}
         </View>
 
-        {/* Action Button */}
         <TouchableOpacity onPress={handleNext} activeOpacity={0.88} style={styles.mainBtn}>
           <LinearGradient
             colors={['#FF296D', '#E11D48']}
@@ -396,13 +330,9 @@ export default function WelcomeGuide() {
             style={styles.mainBtnGradient}
           >
             <Text style={styles.mainBtnText}>
-              {currentIndex === SLIDES.length - 1 ? 'Get Started' : 'Next'}
+              {isLastSlide ? 'Start Our Game' : 'Next'}
             </Text>
-            <Ionicons
-              name={currentIndex === SLIDES.length - 1 ? 'checkmark' : 'arrow-forward'}
-              size={16}
-              color="#FFFFFF"
-            />
+            <Ionicons name="arrow-forward" size={16} color="#FFFFFF" />
           </LinearGradient>
         </TouchableOpacity>
       </View>
@@ -413,27 +343,33 @@ export default function WelcomeGuide() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
+    backgroundColor: '#0B0508',
+  },
+  loaderCenter: {
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   topBar: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 24,
-    paddingTop: 8,
-    paddingBottom: 12,
+    paddingTop: 10,
+    paddingBottom: 14,
   },
   brandRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 8,
   },
   brandText: {
-    fontSize: 17,
+    fontSize: 19,
     fontWeight: '900',
     letterSpacing: -0.3,
+    color: '#FFFFFF',
   },
   skipText: {
-    fontSize: 13,
+    fontSize: 14,
     fontWeight: '700',
     color: '#FF296D',
   },
@@ -447,13 +383,14 @@ const styles = StyleSheet.create({
   },
   photoCard: {
     width: '100%',
-    borderRadius: 28,
+    borderRadius: 24,
     overflow: 'hidden',
     position: 'relative',
     justifyContent: 'flex-end',
     marginBottom: 24,
     borderWidth: 1,
     borderColor: 'rgba(255, 41, 109, 0.25)',
+    backgroundColor: '#160B10',
   },
   photo: {
     ...StyleSheet.absoluteFill,
@@ -465,160 +402,204 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-    height: 120,
+    height: 150,
   },
-  floatingGlassCard: {
-    margin: 14,
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    borderRadius: 18,
-    borderWidth: 1.2,
+  // Slide 1 tilted cards
+  dualTiltRow: {
     flexDirection: 'row',
-    alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 10,
+    paddingHorizontal: 14,
+    paddingBottom: 16,
   },
-  glassLabel: {
-    fontSize: 9,
-    fontWeight: '800',
-    letterSpacing: 1.2,
-    color: '#FF296D',
-    marginBottom: 2,
-  },
-  glassCode: {
-    fontSize: 20,
-    fontWeight: '900',
-    color: '#FFFFFF',
-    letterSpacing: 2,
-  },
-  copyPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: '#FF296D',
+  tiltCard: {
+    flex: 1,
+    backgroundColor: 'rgba(18, 9, 14, 0.92)',
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 41, 109, 0.4)',
     paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 10,
+    paddingVertical: 12,
   },
-  copyPillText: {
-    color: '#FFF',
-    fontSize: 11,
-    fontWeight: '800',
+  tiltCardLeft: {
+    transform: [{ rotate: '-3deg' }],
   },
-  spiceToggle: {
+  tiltCardRight: {
+    transform: [{ rotate: '3deg' }],
+  },
+  catBadge: {
+    alignSelf: 'flex-start',
     paddingHorizontal: 10,
     paddingVertical: 4,
-    borderRadius: 8,
-    backgroundColor: 'rgba(255, 255, 255, 0.1)',
+    borderRadius: 999,
+    marginBottom: 8,
   },
-  spiceToggleActive: {
-    backgroundColor: '#FF296D',
-  },
-  spiceToggleText: {
-    color: 'rgba(255, 255, 255, 0.7)',
+  catBadgeText: {
     fontSize: 11,
     fontWeight: '800',
   },
-  glassTimer: {
-    color: '#FF296D',
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  darePreviewTitle: {
+  tiltCardTitle: {
     color: '#FFFFFF',
     fontSize: 15,
     fontWeight: '800',
-    letterSpacing: -0.2,
+    lineHeight: 20,
   },
-  floatingDualRow: {
+  // Slide 2 card
+  sendOverlayCard: {
     margin: 14,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    borderRadius: 18,
+    backgroundColor: 'rgba(26, 12, 18, 0.9)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 41, 109, 0.35)',
+  },
+  sendOverlayTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 10,
+  },
+  flirtyPill: {
+    backgroundColor: '#FF296D',
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 999,
+  },
+  flirtyPillText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  respondTimeText: {
+    color: '#FF296D',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  sendCardTitle: {
+    color: '#FFFFFF',
+    fontSize: 18,
+    fontWeight: '800',
+  },
+  // Slide 3 dual pills
+  actionOverlayRow: {
     flexDirection: 'row',
     gap: 10,
+    margin: 14,
   },
-  dualPill: {
+  actionOverlayPill: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 6,
-    paddingVertical: 12,
+    gap: 8,
+    paddingVertical: 13,
     borderRadius: 16,
     borderWidth: 1.2,
   },
-  dualPillText: {
+  completeOverlayPill: {
+    backgroundColor: 'rgba(20, 48, 38, 0.88)',
+    borderColor: 'rgba(52, 211, 153, 0.5)',
+  },
+  completeIconCircle: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    backgroundColor: '#34D399',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  deflectOverlayPill: {
+    backgroundColor: 'rgba(52, 34, 78, 0.88)',
+    borderColor: 'rgba(167, 139, 250, 0.5)',
+  },
+  actionOverlayText: {
     color: '#FFFFFF',
-    fontSize: 11,
+    fontSize: 14,
     fontWeight: '800',
   },
-  floatingCoinCard: {
+  // Slide 4 free badge card
+  freeOverlayCard: {
     margin: 14,
     paddingHorizontal: 14,
-    paddingVertical: 10,
+    paddingVertical: 12,
     borderRadius: 18,
-    borderWidth: 1.2,
+    backgroundColor: 'rgba(26, 12, 18, 0.9)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 41, 109, 0.35)',
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
   },
-  metallicCoin: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: '#FF296D',
+  freeIconCircle: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: 'rgba(255, 41, 109, 0.16)',
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 2,
-    borderColor: '#FFF',
   },
-  coinLetter: {
-    color: '#FFF',
-    fontSize: 16,
-    fontWeight: '900',
-  },
-  coinTitle: {
+  freeCardTitle: {
     color: '#FFFFFF',
-    fontSize: 13,
-    fontWeight: '900',
-    letterSpacing: 0.5,
+    fontSize: 15,
+    fontWeight: '800',
   },
-  coinDesc: {
-    color: 'rgba(255, 255, 255, 0.7)',
+  freeCardSub: {
+    color: '#A19BA3',
+    fontSize: 12,
+    marginTop: 2,
+  },
+  freeBadge: {
+    backgroundColor: '#FF296D',
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    borderRadius: 999,
+  },
+  freeBadgeText: {
+    color: '#FFFFFF',
     fontSize: 11,
-    fontWeight: '500',
+    fontWeight: '900',
+    letterSpacing: 0.6,
   },
+  // Text section
   textSection: {
-    paddingHorizontal: 4,
+    paddingHorizontal: 2,
   },
   tagPill: {
     alignSelf: 'flex-start',
-    backgroundColor: 'rgba(255, 41, 109, 0.12)',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
+    backgroundColor: 'rgba(255, 41, 109, 0.14)',
+    paddingHorizontal: 12,
+    paddingVertical: 5,
     borderRadius: 8,
-    marginBottom: 10,
+    marginBottom: 12,
   },
   tagPillText: {
     color: '#FF296D',
     fontSize: 11,
     fontWeight: '900',
-    letterSpacing: 0.8,
+    letterSpacing: 1,
   },
   title: {
+    color: '#FFFFFF',
     fontSize: 28,
     fontWeight: '900',
-    letterSpacing: -0.6,
-    marginBottom: 8,
-    lineHeight: 34,
+    letterSpacing: -0.5,
+    lineHeight: 35,
+    marginBottom: 10,
   },
   subtitle: {
+    color: '#A19BA3',
     fontSize: 14,
     lineHeight: 21,
     fontWeight: '400',
   },
+  // Footer
   footer: {
     paddingHorizontal: 24,
     paddingTop: 16,
-    paddingBottom: 20,
+    paddingBottom: 22,
     borderTopWidth: 1,
+    borderTopColor: 'rgba(255, 255, 255, 0.06)',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -629,15 +610,19 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   dot: {
-    width: 6,
     height: 6,
     borderRadius: 3,
   },
   activeDot: {
-    width: 20,
+    width: 22,
+    backgroundColor: '#FF296D',
+  },
+  inactiveDot: {
+    width: 6,
+    backgroundColor: 'rgba(255, 255, 255, 0.22)',
   },
   mainBtn: {
-    borderRadius: 14,
+    borderRadius: 16,
     overflow: 'hidden',
     shadowColor: '#FF296D',
     shadowOffset: { width: 0, height: 4 },
@@ -648,13 +633,13 @@ const styles = StyleSheet.create({
   mainBtnGradient: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 8,
     paddingHorizontal: 22,
-    paddingVertical: 12,
+    paddingVertical: 13,
   },
   mainBtnText: {
     color: '#FFFFFF',
-    fontSize: 14,
+    fontSize: 15,
     fontWeight: '800',
     letterSpacing: 0.2,
   },

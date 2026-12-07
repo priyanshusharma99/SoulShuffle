@@ -12,7 +12,8 @@ import { NotificationProvider } from '@/context/NotificationContext';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { useColorScheme } from '@/hooks/use-color-scheme';
-import { useEffect, useRef } from 'react';
+import { useEffect } from 'react';
+import { Asset } from 'expo-asset';
 import { DeviceEventEmitter, LogBox } from 'react-native';
 
 LogBox.ignoreLogs([
@@ -51,6 +52,15 @@ export default function RootLayout() {
 
 
   useEffect(() => {
+    // Preload bundled onboarding slides into memory before intro opens
+    Asset.loadAsync([
+      require('@/assets/images/onboarding_1.webp'),
+      require('@/assets/images/onboarding_2.webp'),
+      require('@/assets/images/onboarding_3.webp'),
+      require('@/assets/images/onboarding_4.webp'),
+      require('@/assets/images/onboarding_5.webp'),
+    ]).catch(() => {});
+
     syncCategoryImages().catch(() => {});
 
     const initRC = async () => {
