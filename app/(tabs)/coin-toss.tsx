@@ -77,6 +77,8 @@ export default function CoinToss() {
   const lastProcessedEventIdRef = useRef<string>('');
   const lastProcessedTimestampRef = useRef<number>(0);
   const lastSyncRef = useRef<number>(0); // throttle: only sync room every 15s on tab focus
+  const isFlippingRef = useRef<boolean>(false);
+  const lastFlipApiAtRef = useRef<number>(0);
 
 
   // Load cached history on mount & on demand
@@ -223,6 +225,7 @@ export default function CoinToss() {
     }
 
     onFlipEndCallbackRef.current = (landedResult: CoinFace) => {
+      isFlippingRef.current = false;
       setResult(landedResult);
       setIsFlipping(false);
       setShowResultCard(true);
@@ -362,7 +365,11 @@ export default function CoinToss() {
 
   // Execute Local Flip Action
   const handleFlip = async () => {
-    if (isFlipping) return;
+    const now = Date.now();
+    if (isFlipping || isFlippingRef.current || now - lastFlipApiAtRef.current < 2500) return;
+    isFlippingRef.current = true;
+    lastFlipApiAtRef.current = now;
+    setTimeout(() => { isFlippingRef.current = false; }, 1600);
 
     const currentRoom = roomRef.current;
     const currentChoice = userChoiceRef.current;
@@ -378,6 +385,7 @@ export default function CoinToss() {
 
     // Set callback for when animation ends
     onFlipEndCallbackRef.current = (landedResult: CoinFace) => {
+      isFlippingRef.current = false;
       setResult(landedResult);
       setIsFlipping(false);
       setShowResultCard(true);

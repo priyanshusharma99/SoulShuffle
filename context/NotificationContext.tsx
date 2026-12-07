@@ -386,15 +386,19 @@ export const NotificationProvider = ({ children }: { children: React.ReactNode }
       // Bump unread count
       setUnreadCount(prev => prev + 1);
 
-      // Display in Android/iOS system notification bar if not already shown by remote push
+      // Display local tray notification ONLY if no remote push token is registered on this device.
+      // When FCM/Expo push token is active, the backend remote push already displays the tray notification
+      // (preventing duplicate Socket + FCM tray notifications for the same event).
       const notifIdStr = notification.id ? String(notification.id) : '';
       const alreadyShownByPush = notifIdStr && shownNotificationIdsRef.current.has(notifIdStr);
+      const hasRemotePush = Boolean(lastRegisteredTokenRef.current || expoPushToken);
 
-      if (!alreadyShownByPush && Notifications?.scheduleNotificationAsync) {
+      if (!hasRemotePush && !alreadyShownByPush && Notifications?.scheduleNotificationAsync) {
         if (notifIdStr) shownNotificationIdsRef.current.add(notifIdStr);
         try {
           await setupAndroidChannel();
           await Notifications.scheduleNotificationAsync({
+            ...(notifIdStr ? { identifier: notifIdStr } : {}),
             content: {
               title: notification.title || 'SoulShuffle',
               body: notification.body || 'You received a new card update!',
