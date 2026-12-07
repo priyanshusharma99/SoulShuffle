@@ -17,91 +17,131 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { router } from 'expo-router';
 import * as Haptics from 'expo-haptics';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { useColorScheme } from '@/hooks/use-color-scheme';
 import RevenueCatService from '@/services/revenueCatService';
-import { bypassStorePurchase } from '@/services/storeService';
 import api from '@/services/api';
+
+export type PricingVariantReason =
+  | 'free_ended'
+  | 'home_banner'
+  | 'manual'
+  | 'paid_ended'
+  | 'plan_expired'
+  | 'room_30_days'
+  | 'limit_reached';
 
 export interface FreePlanEndModalProps {
   visible: boolean;
   onClose: () => void;
   onSuccess?: () => void;
-  reason?: 'limit_reached' | 'plan_expired' | 'manual' | 'room_30_days';
+  reason?: PricingVariantReason;
 }
 
-interface PlanOption {
-  id: string;
-  name: string;
-  price: string;
-  period: string;
-  badge?: string;
-  savings?: string;
-  productId: string;
-  enabled?: boolean;
+interface VariantCopy {
+  pill: string;
+  headlineLead: string;
+  headlinePink: string;
+  headlineTail?: string;
+  subtitle: string;
+  ctaPrefix: string;
 }
 
-const DEFAULT_PLANS: PlanOption[] = [
-  {
-    id: 'monthly',
-    name: 'Monthly VIP Pass',
-    price: '₹99',
-    period: '/ month',
-    badge: 'MOST POPULAR',
-    savings: 'Full 30-Day Room Access & All 700+ Cards',
-    productId: 'soulshuffle_monthly_99',
-    enabled: true,
-  },
-];
-
-interface FeatureRow {
-  name: string;
-  free: string;
-  paid: string;
-  highlight?: boolean;
+function getVariantCopy(reason: PricingVariantReason): VariantCopy {
+  switch (reason) {
+    case 'free_ended':
+    case 'plan_expired':
+      return {
+        pill: 'THAT WAS JUST THE WARM-UP',
+        headlineLead: 'Ready to go ',
+        headlinePink: 'deeper?',
+        subtitle:
+          'Your free game was the hello. The 30-day journey is where you really get to know each other again.',
+        ctaPrefix: 'Start our journey',
+      };
+    case 'home_banner':
+    case 'room_30_days':
+      return {
+        pill: 'MISSING THE CARDS ALREADY?',
+        headlineLead: 'Pick up ',
+        headlinePink: 'where you left',
+        headlineTail: 'off',
+        subtitle:
+          '30 days of silly moments, sweet surprises and real talks, made just for you two.',
+        ctaPrefix: 'Start our journey',
+      };
+    case 'paid_ended':
+      return {
+        pill: '30 DAYS. LOOK AT YOU TWO.',
+        headlineLead: 'Keep ',
+        headlinePink: 'the spark going',
+        subtitle:
+          'Every journey brings new cards. Same you two, new moments to make.',
+        ctaPrefix: 'Start our next journey',
+      };
+    case 'manual':
+    default:
+      return {
+        pill: "CURIOUS WHAT'S NEXT?",
+        headlineLead: "There's so much more ",
+        headlinePink: 'of you two',
+        subtitle:
+          'One journey, 30 days, and fresh cards that keep you laughing, talking and growing closer.',
+        ctaPrefix: 'Start our journey',
+      };
+  }
 }
 
-const DEFAULT_COMPARISON_FEATURES: FeatureRow[] = [
+interface ComparisonRow {
+  icon: keyof typeof Ionicons.glyphMap;
+  label: string;
+  hint?: string;
+  freeText: string | null; // null => grey dot (Not included)
+  journeyText: string;
+  journeyCheck?: boolean;
+}
+
+const COMPARISON_ROWS: ComparisonRow[] = [
   {
-    name: 'Intimacy Room Duration',
-    free: '7 Days Only',
-    paid: 'Full 30 Days Active 💖',
-    highlight: true,
+    icon: 'calendar-outline',
+    label: 'Duration',
+    freeText: 'Up to 7 days',
+    journeyText: '30 days',
   },
   {
-    name: 'Dare Cards Deck',
-    free: 'Starter Pool (40 Cards)',
-    paid: 'Full Library (700+ Cards) 🔥',
-    highlight: true,
+    icon: 'layers-outline',
+    label: 'Cards for each of\nyou',
+    hint: 'to send your partner',
+    freeText: '7',
+    journeyText: '30',
   },
   {
-    name: 'Spice Spectrum',
-    free: 'Level 1 & 2 Only',
-    paid: 'All Levels (Wild & Steamy 🔥)',
-    highlight: true,
+    icon: 'sparkles-outline',
+    label: 'Fresh cards',
+    hint: 'never the same card twice',
+    freeText: 'Starter set',
+    journeyText: 'Every\njourney',
+    journeyCheck: true,
   },
   {
-    name: 'Deflect Shields',
-    free: '1 / week',
-    paid: 'Unlimited / 5 per Game 🛡️',
-    highlight: false,
+    icon: 'shield-outline',
+    label: 'Deflects',
+    hint: 'pass on a card, no pressure',
+    freeText: '1',
+    journeyText: '5 each',
   },
   {
-    name: 'Timed Deadlines',
-    free: 'Fixed 24 Hours',
-    paid: 'Flexible (12h, 24h, 48h, 7d)',
-    highlight: false,
+    icon: 'add-circle-outline',
+    label: 'Extra cards',
+    hint: 'when you want more',
+    freeText: null,
+    journeyText: '3 for ₹20',
   },
   {
-    name: 'Streak Protection',
-    free: 'None',
-    paid: 'Never Lose Streaks ✨',
-    highlight: false,
-  },
-  {
-    name: 'Sync & Performance',
-    free: 'Standard',
-    paid: 'VIP Priority ⚡',
-    highlight: false,
+    icon: 'heart-outline',
+    label: 'Connection\nReport',
+    hint: '+ a private note for each of you',
+    freeText: null,
+    journeyText: 'Included',
+    journeyCheck: true,
   },
 ];
 
@@ -109,64 +149,41 @@ export default function FreePlanEndModal({
   visible,
   onClose,
   onSuccess,
-  reason = 'limit_reached',
+  reason = 'manual',
 }: FreePlanEndModalProps) {
-  const colorScheme = useColorScheme();
-  const isDark = colorScheme === 'dark';
   const { height: SCREEN_HEIGHT } = useWindowDimensions();
 
-  const [plans, setPlans] = useState<PlanOption[]>(DEFAULT_PLANS);
-  const [features, setFeatures] = useState<FeatureRow[]>(DEFAULT_COMPARISON_FEATURES);
-  const [selectedPlanId, setSelectedPlanId] = useState<string>('monthly');
+  const [priceLabel, setPriceLabel] = useState<string>('₹299');
+  const [planId, setPlanId] = useState<string>('monthly');
+  const [productId, setProductId] = useState<string>('soulshuffle_monthly_99');
   const [isProcessing, setIsProcessing] = useState(false);
   const [purchaseSuccess, setPurchaseSuccess] = useState(false);
 
-  // Fetch dynamic plans & comparison features from backend
+  // Fetch dynamic active plan config (productId & price) while keeping PDF layout & copy exact
   useEffect(() => {
     let isMounted = true;
-    const fetchDynamicPlans = async () => {
+    const fetchPlanConfig = async () => {
       try {
         const res = await api.get('/plans/membership');
-        if (isMounted && res.data?.data) {
-          const { active_plans, features: fetchedFeatures } = res.data.data;
-          
-          if (active_plans && Object.keys(active_plans).length > 0) {
-            const planList: PlanOption[] = Object.values(active_plans).map((p: any) => ({
-              id: p.id || 'monthly',
-              name: p.name || 'Monthly VIP Pass',
-              price: p.price || `₹${p.price_numeric || 99}`,
-              period: p.period || '/ month',
-              badge: p.badge,
-              savings: p.savings || 'Full 30-Day Room Access & All 700+ Cards',
-              productId: p.productId || 'soulshuffle_monthly_99',
-              enabled: p.enabled !== false,
-            }));
-
-            // Strictly filter out disabled plans (NEVER show yearly if disabled)
-            const visiblePlans = planList.filter((p) => p.enabled);
-            if (visiblePlans.length > 0) {
-              setPlans(visiblePlans);
-              // If current selection is not in visible plans, default to first available
-              if (!visiblePlans.some((p) => p.id === selectedPlanId)) {
-                setSelectedPlanId(visiblePlans[0].id);
-              }
-            }
-          }
-
-          if (Array.isArray(fetchedFeatures) && fetchedFeatures.length > 0) {
-            setFeatures(fetchedFeatures);
+        const activePlans = res.data?.data?.active_plans;
+        if (isMounted && activePlans && Object.keys(activePlans).length > 0) {
+          const list = Object.values(activePlans).filter((p: any) => p?.enabled !== false) as any[];
+          const primary = list[0];
+          if (primary) {
+            if (primary.id) setPlanId(primary.id);
+            if (primary.productId) setProductId(primary.productId);
+            if (primary.price) setPriceLabel(primary.price);
+            else if (primary.price_numeric) setPriceLabel(`₹${primary.price_numeric}`);
           }
         }
-      } catch (e) {
-        // Fallback to DEFAULT_PLANS (₹99 monthly)
-        console.log('[FreePlanEndModal] Using default plans fallback:', e);
+      } catch {
+        // Fallback to ₹299 / soulshuffle_monthly_99
       }
     };
 
     if (visible) {
-      fetchDynamicPlans();
+      fetchPlanConfig();
     }
-
     return () => {
       isMounted = false;
     };
@@ -174,35 +191,31 @@ export default function FreePlanEndModal({
 
   if (!visible) return null;
 
+  const copy = getVariantCopy(reason);
+
   const triggerHaptic = (style: Haptics.ImpactFeedbackStyle = Haptics.ImpactFeedbackStyle.Light) => {
     try {
       Haptics.impactAsync(style).catch(() => {});
     } catch {}
   };
 
-  /**
-   * Dismiss Handler
-   */
   const handleDismissToHome = () => {
     triggerHaptic(Haptics.ImpactFeedbackStyle.Light);
     onClose();
     if (reason !== 'room_30_days') {
       try {
         router.navigate('/(tabs)');
-      } catch (e) {}
+      } catch {}
     }
   };
 
   const handlePurchase = async () => {
-    const plan = plans.find((p) => p.id === selectedPlanId) || plans[0];
-    if (!plan) return;
-
     triggerHaptic(Haptics.ImpactFeedbackStyle.Medium);
     setIsProcessing(true);
 
     try {
-      // 1. Attempt RevenueCat in-app purchase
-      const res = await RevenueCatService.purchaseProduct(plan.productId).catch(() => null);
+      // 1. Open Google Play / App Store checkout (autopay vs one-time chosen inside gateway)
+      const res = await RevenueCatService.purchaseProduct(productId).catch(() => null);
       if (res && res.cancelled) {
         setIsProcessing(false);
         return;
@@ -213,7 +226,7 @@ export default function FreePlanEndModal({
         if (res.alreadySubscribed) {
           Alert.alert(
             'Already Subscribed in Google Play',
-            'Your device\'s Google Play account already has an active Monthly VIP subscription.\n\nGoogle Play policy blocks purchasing the same subscription twice on one Google account. To start fresh, cancel your active subscription in Google Play.',
+            "Your device's Google Play account already has an active 30-day journey subscription.",
             [
               { text: 'Close', style: 'cancel' },
               {
@@ -225,23 +238,20 @@ export default function FreePlanEndModal({
             ]
           );
         } else if (res.error && !res.fallback) {
-          Alert.alert('Payment Error', res.error, [{ text: 'OK' }]);
+          Alert.alert('Payment Cancelled or Failed', res.error, [{ text: 'OK' }]);
         }
         return;
       }
 
-      // 2. Activate membership on backend
+      // 2. Activate 30-day journey on backend
       try {
         await api.post('/store/purchase/membership', {
-          planId: plan.id,
-          productId: plan.productId,
+          planId,
+          productId,
           paymentSource: Platform.OS === 'android' ? 'google_play' : 'apple_store',
         });
-      } catch (backendErr) {
-        console.log('[FreePlanEndModal] Backend membership activation notice:', backendErr);
-      }
+      } catch {}
 
-      // 3. Mark VIP active locally
       await AsyncStorage.setItem('@soulshuffle_vip_active', 'true');
       await AsyncStorage.setItem(
         '@soulshuffle_vip_expires_at',
@@ -260,285 +270,155 @@ export default function FreePlanEndModal({
         } else {
           try {
             router.navigate('/(tabs)');
-          } catch (e) {}
+          } catch {}
         }
-      }, 1500);
-    } catch (e) {
-      console.log('Purchase error:', e);
+      }, 1200);
+    } catch {
       setIsProcessing(false);
     }
   };
 
-  const bg = isDark ? '#14060B' : '#FFFFFF';
-  const modalBorder = isDark ? 'rgba(255, 41, 109, 0.25)' : 'rgba(255, 41, 109, 0.15)';
-  const textColor = isDark ? '#FFFFFF' : '#111827';
-  const subTextColor = isDark ? '#A1A1AA' : '#6B7280';
-  const tableHeaderBg = isDark ? '#230E17' : '#FCE8EE';
-  const rowBorder = isDark ? 'rgba(255, 255, 255, 0.06)' : 'rgba(0, 0, 0, 0.05)';
-  const cardBg = isDark ? '#1F0B13' : '#F9F5F7';
-
   return (
-    <Modal
-      transparent
-      visible={visible}
-      animationType="fade"
-      onRequestClose={handleDismissToHome}
-    >
+    <Modal transparent visible={visible} animationType="fade" onRequestClose={handleDismissToHome}>
       <View style={styles.backdrop}>
-        <View
-          style={[
-            styles.modalContainer,
-            {
-              backgroundColor: bg,
-              borderColor: modalBorder,
-              maxHeight: Math.min(SCREEN_HEIGHT * 0.92, 700),
-            },
-          ]}
-        >
-          {/* Top Bar with Dismiss "✕" Button */}
-          <View style={styles.topHeader}>
-            <View style={styles.badgeRow}>
-              <View style={styles.glowingDot} />
-              <Text style={styles.badgeText}>
-                {reason === 'room_30_days'
-                  ? '30-DAY VIP ROOM ACCESS'
-                  : reason === 'plan_expired'
-                  ? 'FREE PLAN EXPIRED'
-                  : 'DAILY FREE LIMIT REACHED'}
-              </Text>
-            </View>
-
-            <TouchableOpacity
-              onPress={handleDismissToHome}
-              hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
-              style={[
-                styles.closeButton,
-                { backgroundColor: isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.05)' },
-              ]}
-            >
-              <Ionicons name="close" size={18} color={isDark ? '#FFF' : '#333'} />
-            </TouchableOpacity>
-          </View>
-
-          <ScrollView
-            showsVerticalScrollIndicator={false}
-            contentContainerStyle={styles.scrollContent}
+        <View style={[styles.modalContainer, { maxHeight: Math.min(SCREEN_HEIGHT * 0.94, 760) }]}>
+          {/* Top-right Close (X) */}
+          <TouchableOpacity
+            onPress={handleDismissToHome}
+            hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+            style={styles.closeButton}
           >
-            {/* Title & Headline */}
-            <View style={styles.titleSection}>
-              <View style={styles.crownWrap}>
-                <Ionicons name="sparkles" size={24} color="#FF296D" />
+            <Ionicons name="close" size={18} color="#D4CBD2" />
+          </TouchableOpacity>
+
+          <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
+            {/* Top Variant Pill + Headline + Subtitle */}
+            <View style={styles.headerBlock}>
+              <View style={styles.topPill}>
+                <Text style={styles.topPillText}>{copy.pill}</Text>
               </View>
-              <Text style={[styles.mainTitle, { color: textColor }]}>
-                {reason === 'room_30_days' ? (
-                  <>Unlock <Text style={{ color: '#FF296D' }}>30-Day Couple Room</Text></>
-                ) : (
-                  <>Upgrade to <Text style={{ color: '#FF296D' }}>SoulShuffle Pro</Text></>
-                )}
+
+              <Text style={styles.headline}>
+                {copy.headlineLead}
+                <Text style={styles.headlinePink}>{copy.headlinePink}</Text>
+                {copy.headlineTail ? (
+                  <>
+                    {'\n'}
+                    {copy.headlineTail}
+                  </>
+                ) : null}
               </Text>
-              <Text style={[styles.mainSubtitle, { color: subTextColor }]}>
-                {reason === 'room_30_days'
-                  ? 'A 30-day intimate connection journey requires a VIP Pass. Keep the spark burning for a full month with unlimited dares & custom decks.'
-                  : reason === 'plan_expired'
-                  ? 'Your 7-day free connection journey has ended. Keep the intimacy burning with unlimited challenges & custom decks.'
-                  : 'Your free daily dare limit has ended. Keep the intimacy burning with unlimited challenges & custom decks.'}
-              </Text>
+
+              <Text style={styles.subtitle}>{copy.subtitle}</Text>
             </View>
 
-            {/* ──────── COMPARISON TABLE: FREE VS PAID ──────── */}
-            <View style={[styles.tableContainer, { borderColor: modalBorder }]}>
-              {/* Table Header */}
-              <View style={[styles.tableHeaderRow, { backgroundColor: tableHeaderBg }]}>
-                <View style={styles.featureColHeader}>
-                  <Text style={[styles.tableHeaderText, { color: textColor }]}>Features</Text>
+            {/* ──────── COMPARISON TABLE (Free game vs Journey) ──────── */}
+            <View style={styles.tableCard}>
+              {/* Header Row */}
+              <View style={styles.tableHeaderRow}>
+                <View style={styles.colFeature}>
+                  <Text style={styles.thMuted}>What you get</Text>
                 </View>
-                <View style={styles.planColHeader}>
-                  <Text style={[styles.planHeaderName, { color: subTextColor }]}>Free Plan</Text>
+                <View style={styles.colFree}>
+                  <Text style={styles.thMutedCenter}>Free game</Text>
                 </View>
-                <View style={[styles.planColHeader, styles.proColHeader]}>
+                <View style={styles.colJourneyHeader}>
                   <LinearGradient
-                    colors={['#FF296D', '#E11D48']}
+                    colors={['#FF2E7E', '#C8145B']}
                     start={{ x: 0, y: 0 }}
                     end={{ x: 1, y: 1 }}
-                    style={styles.proBadge}
+                    style={styles.journeyHeaderPill}
                   >
-                    <Ionicons name="sparkles" size={10} color="#FFF" />
-                    <Text style={styles.proBadgeText}>PRO VIP</Text>
+                    <Text style={styles.journeyHeaderTitle}>Journey</Text>
+                    <Text style={styles.journeyHeaderPrice}>{priceLabel}</Text>
                   </LinearGradient>
                 </View>
               </View>
 
-              {/* Table Body Rows (Dynamic from DB / Admin Panel) */}
-              {features.map((row, idx) => {
-                const isEven = idx % 2 === 0;
-                return (
-                  <View
-                    key={row.name || idx}
-                    style={[
-                      styles.tableRow,
-                      {
-                        borderBottomColor: rowBorder,
-                        backgroundColor: isEven
-                          ? isDark
-                            ? 'rgba(255, 255, 255, 0.02)'
-                            : '#FAFAFA'
-                          : 'transparent',
-                      },
-                    ]}
-                  >
-                    <View style={styles.featureCol}>
-                      <Text style={[styles.featureNameText, { color: textColor }]}>
-                        {row.name}
-                      </Text>
-                    </View>
-
-                    {/* Free Column */}
-                    <View style={styles.freeCol}>
-                      <Text style={[styles.freeValueText, { color: subTextColor }]}>
-                        {row.free}
-                      </Text>
-                    </View>
-
-                    {/* Paid Column */}
-                    <View style={[styles.paidCol, { backgroundColor: isDark ? 'rgba(255, 41, 109, 0.06)' : 'rgba(255, 41, 109, 0.04)' }]}>
-                      <Ionicons name="checkmark-circle" size={13} color="#FF296D" style={{ marginRight: 4 }} />
-                      <Text
-                        style={[
-                          styles.paidValueText,
-                          {
-                            color: '#FF296D',
-                            fontWeight: row.highlight ? '800' : '700',
-                          },
-                        ]}
-                      >
-                        {row.paid}
-                      </Text>
+              {/* 6 Comparison Rows */}
+              {COMPARISON_ROWS.map((row, idx) => (
+                <View
+                  key={row.label}
+                  style={[styles.tableRow, idx === COMPARISON_ROWS.length - 1 && { borderBottomWidth: 0 }]}
+                >
+                  <View style={styles.colFeature}>
+                    <View style={styles.featureLabelWrap}>
+                      <View style={styles.featureIconBox}>
+                        <Ionicons name={row.icon} size={14} color="#D97498" />
+                      </View>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.featureLabel}>{row.label}</Text>
+                        {row.hint ? <Text style={styles.featureHint}>{row.hint}</Text> : null}
+                      </View>
                     </View>
                   </View>
-                );
-              })}
-            </View>
 
-            {/* ──────── PRICING PLAN SELECTOR ──────── */}
-            <Text style={[styles.sectionHeading, { color: textColor }]}>
-              Select Your Access Plan:
-            </Text>
-
-            <View style={styles.planOptionsContainer}>
-              {plans.map((plan) => {
-                const isSelected = selectedPlanId === plan.id;
-                return (
-                  <TouchableOpacity
-                    key={plan.id}
-                    onPress={() => {
-                      triggerHaptic(Haptics.ImpactFeedbackStyle.Light);
-                      setSelectedPlanId(plan.id);
-                    }}
-                    activeOpacity={0.85}
-                    style={[
-                      styles.planCard,
-                      {
-                        backgroundColor: cardBg,
-                        borderColor: isSelected ? '#FF296D' : modalBorder,
-                      },
-                      isSelected && styles.planCardSelected,
-                    ]}
-                  >
-                    {plan.badge && (
-                      <View style={styles.popularBadge}>
-                        <Text style={styles.popularBadgeText}>{plan.badge}</Text>
-                      </View>
+                  <View style={styles.colFree}>
+                    {row.freeText ? (
+                      <Text style={styles.freeCellText}>{row.freeText}</Text>
+                    ) : (
+                      <View style={styles.greyDot} />
                     )}
+                  </View>
 
-                    <View style={styles.planCardRadioRow}>
-                      <View
-                        style={[
-                          styles.radioButton,
-                          { borderColor: isSelected ? '#FF296D' : subTextColor },
-                        ]}
-                      >
-                        {isSelected && <View style={styles.radioInner} />}
+                  <View style={styles.colJourney}>
+                    {row.journeyCheck ? (
+                      <View style={styles.journeyCheckWrap}>
+                        <Ionicons name="checkmark" size={13} color="#34D399" />
+                        <Text style={styles.journeyCellText}>{row.journeyText}</Text>
                       </View>
-
-                      <View style={{ flex: 1 }}>
-                        <Text style={[styles.planCardName, { color: textColor }]}>
-                          {plan.name}
-                        </Text>
-                        <Text style={[styles.planCardSavings, { color: subTextColor }]}>
-                          {plan.savings}
-                        </Text>
-                      </View>
-
-                      <View style={{ alignItems: 'flex-end' }}>
-                        <Text style={[styles.planCardPrice, { color: textColor }]}>
-                          {plan.price}
-                        </Text>
-                        <Text style={[styles.planCardPeriod, { color: subTextColor }]}>
-                          {plan.period}
-                        </Text>
-                      </View>
-                    </View>
-                  </TouchableOpacity>
-                );
-              })}
+                    ) : (
+                      <Text style={styles.journeyCellText}>{row.journeyText}</Text>
+                    )}
+                  </View>
+                </View>
+              ))}
             </View>
 
-            {/* Guarantees Note */}
-            <View style={styles.guaranteeRow}>
-              <Ionicons name="lock-closed" size={13} color="#10B981" />
-              <Text style={[styles.guaranteeText, { color: subTextColor }]}>
-                Cancel anytime in App Store / Google Play • Instant Unlock
-              </Text>
-            </View>
+            {/* Price Line */}
+            <Text style={styles.priceSummaryLine}>
+              <Text style={styles.priceSummaryBold}>{priceLabel}</Text> for your 30-day journey
+            </Text>
           </ScrollView>
 
-          {/* Bottom Action Footer */}
-          <View
-            style={[
-              styles.modalFooter,
-              { borderTopColor: isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.06)' },
-            ]}
-          >
+          {/* Bottom Footer (Button + Trust line + Keep playing free) */}
+          <View style={styles.footerBlock}>
             <TouchableOpacity
               onPress={handlePurchase}
               disabled={isProcessing}
               activeOpacity={0.88}
-              style={styles.upgradeBtn}
+              style={styles.ctaButton}
             >
               <LinearGradient
-                colors={['#FF296D', '#E11D48']}
+                colors={['#FF2E7E', '#E11D48']}
                 start={{ x: 0, y: 0 }}
                 end={{ x: 1, y: 1 }}
-                style={styles.upgradeGradient}
+                style={styles.ctaGradient}
               >
                 {isProcessing ? (
                   <ActivityIndicator color="#FFFFFF" size="small" />
                 ) : purchaseSuccess ? (
                   <>
                     <Ionicons name="checkmark-circle" size={18} color="#FFFFFF" />
-                    <Text style={styles.upgradeBtnText}>Unlocked Successfully!</Text>
+                    <Text style={styles.ctaText}>30-day journey started!</Text>
                   </>
                 ) : (
-                  <>
-                    <Ionicons name="sparkles" size={17} color="#FFFFFF" />
-                    <Text style={styles.upgradeBtnText}>
-                      {reason === 'room_30_days' ? 'Unlock 30-Day Room (₹99)' : 'Upgrade to Pro Now'}
-                    </Text>
-                    <Ionicons name="arrow-forward" size={16} color="#FFFFFF" />
-                  </>
+                  <Text style={styles.ctaText}>
+                    {copy.ctaPrefix} · {priceLabel}
+                  </Text>
                 )}
               </LinearGradient>
             </TouchableOpacity>
 
-            {/* Close / Return to Home Button */}
-            <TouchableOpacity
-              onPress={handleDismissToHome}
-              activeOpacity={0.7}
-              style={styles.backHomeBtn}
-            >
-              <Text style={[styles.backHomeText, { color: subTextColor }]}>
-                {reason === 'room_30_days' ? 'Stay with 7-Day Free Room' : 'Continue with Free Plan (Return to Home)'}
+            <View style={styles.trustRow}>
+              <Ionicons name="lock-closed" size={11} color="#34D399" />
+              <Text style={styles.trustText}>
+                Pay once or set up autopay at checkout · UPI &amp; cards
               </Text>
+            </View>
+
+            <TouchableOpacity onPress={handleDismissToHome} activeOpacity={0.7} style={styles.keepFreeBtn}>
+              <Text style={styles.keepFreeText}>Keep playing free</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -550,294 +430,256 @@ export default function FreePlanEndModal({
 const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.75)',
+    backgroundColor: 'rgba(5, 2, 4, 0.85)',
     justifyContent: 'center',
     alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingVertical: 24,
+    paddingHorizontal: 14,
+    paddingVertical: 18,
   },
   modalContainer: {
     width: '100%',
+    backgroundColor: '#0E0509',
     borderRadius: 28,
-    borderWidth: 1.5,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 46, 126, 0.25)',
     overflow: 'hidden',
-    shadowColor: '#FF296D',
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.25,
-    shadowRadius: 24,
-    elevation: 12,
-  },
-  topHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 20,
-    paddingTop: 16,
-    paddingBottom: 8,
-  },
-  badgeRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: 'rgba(255, 41, 109, 0.12)',
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 12,
-  },
-  glowingDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: '#FF296D',
-  },
-  badgeText: {
-    color: '#FF296D',
-    fontSize: 10,
-    fontWeight: '800',
-    letterSpacing: 0.8,
   },
   closeButton: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
+    position: 'absolute',
+    top: 14,
+    right: 14,
+    zIndex: 10,
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
     alignItems: 'center',
     justifyContent: 'center',
   },
   scrollContent: {
-    paddingHorizontal: 20,
-    paddingBottom: 16,
+    paddingHorizontal: 18,
+    paddingTop: 22,
+    paddingBottom: 10,
   },
-  titleSection: {
+  headerBlock: {
     alignItems: 'center',
-    marginTop: 4,
+    paddingHorizontal: 8,
     marginBottom: 16,
   },
-  crownWrap: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    backgroundColor: 'rgba(255, 41, 109, 0.15)',
-    alignItems: 'center',
-    justifyContent: 'center',
+  topPill: {
+    backgroundColor: 'rgba(255, 46, 126, 0.14)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 46, 126, 0.28)',
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 999,
+    marginBottom: 12,
+  },
+  topPillText: {
+    color: '#FF5C9D',
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 1,
+  },
+  headline: {
+    color: '#FFFFFF',
+    fontSize: 25,
+    fontWeight: '900',
+    textAlign: 'center',
+    lineHeight: 30,
+    letterSpacing: -0.4,
     marginBottom: 8,
   },
-  mainTitle: {
-    fontSize: 22,
+  headlinePink: {
+    color: '#FF2E7E',
     fontWeight: '900',
-    letterSpacing: -0.5,
-    textAlign: 'center',
-    marginBottom: 6,
   },
-  mainSubtitle: {
-    fontSize: 13,
+  subtitle: {
+    color: '#A79DA5',
+    fontSize: 12.5,
     lineHeight: 18,
     textAlign: 'center',
-    fontWeight: '500',
-    paddingHorizontal: 10,
   },
-  tableContainer: {
-    borderRadius: 16,
+  // Table
+  tableCard: {
+    backgroundColor: '#160B10',
+    borderRadius: 20,
     borderWidth: 1,
-    overflow: 'hidden',
-    marginBottom: 16,
+    borderColor: 'rgba(255, 255, 255, 0.07)',
+    paddingHorizontal: 12,
+    paddingTop: 12,
+    paddingBottom: 6,
   },
   tableHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 10,
+    paddingBottom: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(255, 255, 255, 0.06)',
+  },
+  thMuted: {
+    color: '#9F949C',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  thMutedCenter: {
+    color: '#9F949C',
+    fontSize: 12,
+    fontWeight: '600',
+    textAlign: 'center',
+  },
+  colFeature: {
+    flex: 1.55,
+    paddingRight: 6,
+  },
+  colFree: {
+    flex: 0.78,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  colJourneyHeader: {
+    flex: 0.88,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  colJourney: {
+    flex: 0.88,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255, 46, 126, 0.06)',
+    borderRadius: 10,
+    paddingVertical: 6,
+  },
+  journeyHeaderPill: {
     paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 14,
+    alignItems: 'center',
   },
-  featureColHeader: {
-    flex: 1.4,
-  },
-  tableHeaderText: {
+  journeyHeaderTitle: {
+    color: '#FFFFFF',
     fontSize: 11,
     fontWeight: '800',
-    letterSpacing: 0.5,
   },
-  planColHeader: {
-    flex: 1.1,
-    alignItems: 'center',
-  },
-  proColHeader: {
-    alignItems: 'center',
-  },
-  planHeaderName: {
-    fontSize: 11,
+  journeyHeaderPrice: {
+    color: 'rgba(255,255,255,0.9)',
+    fontSize: 10,
     fontWeight: '700',
-  },
-  proBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 3,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 10,
-  },
-  proBadgeText: {
-    color: '#FFFFFF',
-    fontSize: 9,
-    fontWeight: '900',
-    letterSpacing: 0.6,
   },
   tableRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 9,
-    paddingHorizontal: 12,
+    paddingVertical: 10,
     borderBottomWidth: 1,
+    borderBottomColor: 'rgba(255, 255, 255, 0.05)',
   },
-  featureCol: {
-    flex: 1.4,
-  },
-  featureNameText: {
-    fontSize: 11,
-    fontWeight: '600',
-  },
-  freeCol: {
-    flex: 1.1,
-    alignItems: 'center',
-  },
-  freeValueText: {
-    fontSize: 10,
-    fontWeight: '500',
-    textAlign: 'center',
-  },
-  paidCol: {
-    flex: 1.1,
+  featureLabelWrap: {
     flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 4,
-    paddingHorizontal: 4,
-    borderRadius: 6,
-  },
-  paidValueText: {
-    fontSize: 10,
-    textAlign: 'center',
-  },
-  sectionHeading: {
-    fontSize: 13,
-    fontWeight: '800',
-    marginBottom: 10,
-    letterSpacing: -0.2,
-  },
-  planOptionsContainer: {
-    gap: 10,
-    marginBottom: 12,
-  },
-  planCard: {
-    borderRadius: 16,
-    padding: 14,
-    borderWidth: 1.5,
-    position: 'relative',
-  },
-  planCardSelected: {
-    shadowColor: '#FF296D',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.2,
-    shadowRadius: 6,
-    elevation: 3,
-  },
-  popularBadge: {
-    position: 'absolute',
-    top: -9,
-    right: 14,
-    backgroundColor: '#FF296D',
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 8,
-  },
-  popularBadgeText: {
-    color: '#FFF',
-    fontSize: 9,
-    fontWeight: '900',
-    letterSpacing: 0.5,
-  },
-  planCardRadioRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-  },
-  radioButton: {
-    width: 20,
-    height: 20,
-    borderRadius: 10,
-    borderWidth: 2,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  radioInner: {
-    width: 10,
-    height: 10,
-    borderRadius: 5,
-    backgroundColor: '#FF296D',
-  },
-  planCardName: {
-    fontSize: 14,
-    fontWeight: '800',
-    marginBottom: 2,
-  },
-  planCardSavings: {
-    fontSize: 11,
-    fontWeight: '500',
-  },
-  planCardPrice: {
-    fontSize: 16,
-    fontWeight: '900',
-  },
-  planCardPeriod: {
-    fontSize: 10,
-    fontWeight: '600',
-  },
-  guaranteeRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 5,
-    marginTop: 4,
-  },
-  guaranteeText: {
-    fontSize: 10,
-    fontWeight: '500',
-  },
-  modalFooter: {
-    paddingHorizontal: 20,
-    paddingTop: 12,
-    paddingBottom: 16,
-    borderTopWidth: 1,
+    alignItems: 'flex-start',
     gap: 8,
   },
-  upgradeBtn: {
-    borderRadius: 16,
+  featureIconBox: {
+    width: 24,
+    height: 24,
+    borderRadius: 8,
+    backgroundColor: 'rgba(255, 46, 126, 0.12)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 1,
+  },
+  featureLabel: {
+    color: '#F3EDF1',
+    fontSize: 12,
+    fontWeight: '700',
+    lineHeight: 15,
+  },
+  featureHint: {
+    color: '#8D828A',
+    fontSize: 10,
+    lineHeight: 13,
+    marginTop: 2,
+  },
+  freeCellText: {
+    color: '#A79DA5',
+    fontSize: 11.5,
+    fontWeight: '600',
+    textAlign: 'center',
+  },
+  greyDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+    backgroundColor: 'rgba(167, 157, 165, 0.35)',
+  },
+  journeyCheckWrap: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 2,
+  },
+  journeyCellText: {
+    color: '#FFFFFF',
+    fontSize: 11.5,
+    fontWeight: '800',
+    textAlign: 'center',
+    lineHeight: 14,
+  },
+  priceSummaryLine: {
+    color: '#B6ABB3',
+    fontSize: 14,
+    textAlign: 'center',
+    marginTop: 14,
+    marginBottom: 4,
+  },
+  priceSummaryBold: {
+    color: '#FFFFFF',
+    fontSize: 18,
+    fontWeight: '900',
+  },
+  footerBlock: {
+    paddingHorizontal: 18,
+    paddingTop: 6,
+    paddingBottom: 16,
+  },
+  ctaButton: {
+    borderRadius: 999,
     overflow: 'hidden',
-    shadowColor: '#FF296D',
+    shadowColor: '#FF2E7E',
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.35,
-    shadowRadius: 10,
+    shadowRadius: 8,
     elevation: 5,
   },
-  upgradeGradient: {
+  ctaGradient: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    paddingVertical: 14,
+    paddingVertical: 15,
   },
-  upgradeBtnText: {
+  ctaText: {
     color: '#FFFFFF',
     fontSize: 15,
-    fontWeight: '900',
-    letterSpacing: 0.3,
+    fontWeight: '800',
   },
-  backHomeBtn: {
+  trustRow: {
+    flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 6,
+    justifyContent: 'center',
+    gap: 6,
+    marginTop: 10,
   },
-  backHomeText: {
-    fontSize: 12,
-    fontWeight: '600',
-    textDecorationLine: 'underline',
+  trustText: {
+    color: '#8E848C',
+    fontSize: 11,
+  },
+  keepFreeBtn: {
+    alignItems: 'center',
+    paddingVertical: 10,
+    marginTop: 2,
+  },
+  keepFreeText: {
+    color: '#A79DA5',
+    fontSize: 12.5,
+    fontWeight: '700',
   },
 });
-

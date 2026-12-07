@@ -612,8 +612,10 @@ export default function Dares() {
   }, [params?.selectedCategory]);
 
   useEffect(() => {
-    const sub = DeviceEventEmitter.addListener('app:showPlansModal', () => {
-      setShowPlansModal(true);
+    const sub = DeviceEventEmitter.addListener('app:showPlansModal', (payload?: any) => {
+      if (payload?.reason && payload.reason !== 'limit_reached') {
+        setShowPlansModal(true);
+      }
     });
     return () => sub.remove();
   }, []);
@@ -1725,9 +1727,9 @@ export default function Dares() {
       </Modal>
       <CustomAlertModal config={customAlert} onClose={() => setCustomAlert(prev => ({ ...prev, visible: false }))} />
       <FreePlanEndModal
-        visible={showPlansModal}
+        visible={false}
         onClose={() => setShowPlansModal(false)}
-        reason="limit_reached"
+        reason="manual"
       />
     </SafeAreaView>
   );

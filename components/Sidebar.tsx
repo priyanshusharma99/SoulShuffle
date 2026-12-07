@@ -78,6 +78,7 @@ export default function Sidebar() {
   const [userAvatar, setUserAvatar] = useState<string>(DEFAULT_AVATAR);
   const [showLogoutModal, setShowLogoutModal] = useState(false);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
+  const [isPaidJourneyActive, setIsPaidJourneyActive] = useState(false);
 
   // Load names & avatar from cache on open - instant, no API call
   useEffect(() => {
@@ -91,6 +92,12 @@ export default function Sidebar() {
         if (cachedAvatar) setUserAvatar(cachedAvatar);
 
         const room = await getActiveRoom();
+        const isPaid =
+          room?.expiry_type === '30_DAYS' &&
+          room?.status !== 'EXPIRED' &&
+          room?.status !== 'COMPLETED' &&
+          (!room?.expires_at || new Date(room.expires_at).getTime() > Date.now());
+        setIsPaidJourneyActive(Boolean(isPaid));
         if (room && room.status === 'ACTIVE' && room.partner_id) {
           const profile = await getMyProfileCached().catch(() => null);
           const myId = profile?.id;
@@ -271,17 +278,19 @@ export default function Sidebar() {
               <MenuItem isDark={isDark} icon="time" label="History" onPress={() => navigateTo("/history")} isActive={pathname === '/history'} />
               <MenuItem isDark={isDark} icon="cart" label="Store" onPress={() => navigateTo("/store")} isActive={pathname === '/store'} />
               <MenuItem isDark={isDark} icon="pricetag" label="Coin Toss" onPress={() => navigateTo("/coin-toss")} isActive={pathname === '/coin-toss'} />
-              <MenuItem
-                isDark={isDark}
-                icon="diamond-outline"
-                label="Plans & Pricing"
-                onPress={() => {
-                  closeSidebar();
-                  DeviceEventEmitter.emit('app:showPlansModal', { reason: 'manual' });
-                  router.push('/modal');
-                }}
-                isActive={pathname === '/modal'}
-              />
+              {!isPaidJourneyActive && (
+                <MenuItem
+                  isDark={isDark}
+                  icon="diamond-outline"
+                  label="Plans & Pricing"
+                  onPress={() => {
+                    closeSidebar();
+                    DeviceEventEmitter.emit('app:showPlansModal', { reason: 'manual' });
+                    router.push('/modal');
+                  }}
+                  isActive={pathname === '/modal'}
+                />
+              )}
               {/* TEMPORARILY HIDDEN: Welcome Guide option in navigation drawer/toolbar
               <MenuItem isDark={isDark} icon="sparkles" label="Welcome Guide" onPress={() => navigateTo("/welcome-guide?from=sidebar")} isActive={pathname === '/welcome-guide'} />
               */}

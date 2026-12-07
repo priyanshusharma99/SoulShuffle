@@ -252,7 +252,7 @@ export default function Dashboard() {
   const [penaltyGiftModalVisible, setPenaltyGiftModalVisible] = useState(false);
   const [penaltyGiftCard, setPenaltyGiftCard] = useState<any>(null);
   const [showPlansModal, setShowPlansModal] = useState(false);
-  const [plansModalReason, setPlansModalReason] = useState<'limit_reached' | 'plan_expired' | 'room_30_days'>('plan_expired');
+  const [plansModalReason, setPlansModalReason] = useState<'free_ended' | 'home_banner' | 'manual' | 'paid_ended' | 'plan_expired' | 'room_30_days'>('free_ended');
   const [lastRoomExpiryType, setLastRoomExpiryType] = useState<string | null>(null);
   const hasAutoPromptedPlanModalRef = useRef(false);
 
@@ -1426,25 +1426,48 @@ export default function Dashboard() {
   const isTimeExpired = activeRoom?.expires_at
     ? new Date(activeRoom.expires_at).getTime() <= Date.now()
     : false;
+  const isPaidRoom = activeRoom?.expiry_type === '30_DAYS';
+  const isPaidRoomEnded = isPaidRoom && (daysElapsed >= 30 || currentStreak >= 30 || activeRoom?.status === 'EXPIRED' || activeRoom?.status === 'COMPLETED' || isTimeExpired);
+  const isPaidJourneyActive = isPaidRoom && !isPaidRoomEnded;
   const is7DayRoomEnded = is7DayRoom && (daysElapsed >= 6 || currentStreak >= 7 || currentStreak > 6 || activeRoom?.status === 'EXPIRED' || activeRoom?.status === 'COMPLETED' || isTimeExpired);
 
-  // ── Auto-prompt Plan Modal when 7-day room ends / after 6 days ──
+  // ── Auto-prompt Pricing Modal per Developer Guide conditions ──
   useEffect(() => {
-    const check7DayRoomEnd = async () => {
-      if (hasAutoPromptedPlanModalRef.current) return;
+    const checkJourneyEnds = async () => {
+      if (hasAutoPromptedPlanModalRef.current || isPaidJourneyActive) return;
 
-      // Case 1: Active 7-day room that has reached/passed 6 days or ended
+      // Variant 1: Free 7-day game ends (once per free game)
       if (is7DayRoomEnded && activeRoom?.id) {
         const alreadyPrompted = await AsyncStorage.getItem(`hasPrompted7DayEnd_${activeRoom.id}`);
         if (!alreadyPrompted) {
           hasAutoPromptedPlanModalRef.current = true;
           await AsyncStorage.setItem(`hasPrompted7DayEnd_${activeRoom.id}`, "true");
-          setPlansModalReason('plan_expired');
+          setPlansModalReason('free_ended');
           setShowPlansModal(true);
+          return;
         }
       }
 
-      // Case 2: Room is now null (expired on server), but previous was 7_DAYS
+      // Variant 4: Paid 30-day journey ends & autopay is off (once per journey)
+      if (isPaidRoomEnded && activeRoom?.id) {
+        const alreadyPromptedPaid = await AsyncStorage.getItem(`hasPrompted30DayEnd_${activeRoom.id}`);
+        if (!alreadyPromptedPaid) {
+          let autopayOn = false;
+          try {
+            const statusRes = await api.get('/store/purchase/status');
+            autopayOn = Boolean(statusRes.data?.data?.autopay_enabled || statusRes.data?.data?.will_renew);
+          } catch {}
+          if (!autopayOn) {
+            hasAutoPromptedPlanModalRef.current = true;
+            await AsyncStorage.setItem(`hasPrompted30DayEnd_${activeRoom.id}`, "true");
+            setPlansModalReason('paid_ended');
+            setShowPlansModal(true);
+            return;
+          }
+        }
+      }
+
+      // Room became null after ending on server
       if (!activeRoom) {
         const savedExpiry = await AsyncStorage.getItem("lastRoomExpiryType");
         const savedRoomId = await AsyncStorage.getItem("lastRoomId");
@@ -1453,15 +1476,30 @@ export default function Dashboard() {
           if (!alreadyPrompted) {
             hasAutoPromptedPlanModalRef.current = true;
             await AsyncStorage.setItem(`hasPrompted7DayEnd_${savedRoomId}`, "true");
-            setPlansModalReason('plan_expired');
+            setPlansModalReason('free_ended');
             setShowPlansModal(true);
+          }
+        } else if (savedExpiry === '30_DAYS' && savedRoomId) {
+          const alreadyPromptedPaid = await AsyncStorage.getItem(`hasPrompted30DayEnd_${savedRoomId}`);
+          if (!alreadyPromptedPaid) {
+            let autopayOn = false;
+            try {
+              const statusRes = await api.get('/store/purchase/status');
+              autopayOn = Boolean(statusRes.data?.data?.autopay_enabled || statusRes.data?.data?.will_renew);
+            } catch {}
+            if (!autopayOn) {
+              hasAutoPromptedPlanModalRef.current = true;
+              await AsyncStorage.setItem(`hasPrompted30DayEnd_${savedRoomId}`, "true");
+              setPlansModalReason('paid_ended');
+              setShowPlansModal(true);
+            }
           }
         }
       }
     };
 
-    check7DayRoomEnd();
-  }, [is7DayRoomEnded, activeRoom?.id, activeRoom]);
+    checkJourneyEnds();
+  }, [is7DayRoomEnded, isPaidRoomEnded, isPaidJourneyActive, activeRoom?.id, activeRoom]);
 
   useEffect(() => {
     const sub = DeviceEventEmitter.addListener('app:showPlansModal', (payload?: any) => {
@@ -1859,10 +1897,10 @@ export default function Dashboard() {
                       </TouchableOpacity>
                     </View>
 
-                    {lastRoomExpiryType === '7_DAYS' && (
+                    {!isPaidJourneyActive && lastRoomExpiryType === '7_DAYS' && (
                       <TouchableOpacity
                         onPress={() => {
-                          setPlansModalReason('plan_expired');
+                          setPlansModalReason('home_banner');
                           setShowPlansModal(true);
                         }}
                         activeOpacity={0.85}
@@ -1882,15 +1920,15 @@ export default function Dashboard() {
                           <Ionicons name="sparkles" size={18} color="#FF296D" />
                           <View style={{ flex: 1 }}>
                             <Text style={{ fontSize: 12, fontWeight: '800', color: isDark ? '#FFF' : '#111' }}>
-                              7-Day Free Plan Ended
+                              Start your 30-day journey
                             </Text>
                             <Text style={{ fontSize: 10, fontWeight: '500', color: isDark ? '#FFA3BF' : '#be123c' }}>
-                              Upgrade to Pro to unlock unlimited cards
+                              Pick up where you left off with fresh cards
                             </Text>
                           </View>
                         </View>
                         <View style={{ backgroundColor: '#FF296D', paddingHorizontal: 10, paddingVertical: 5, borderRadius: 8 }}>
-                          <Text style={{ color: '#FFF', fontSize: 10, fontWeight: '800' }}>View Plans</Text>
+                          <Text style={{ color: '#FFF', fontSize: 10, fontWeight: '800' }}>Continue</Text>
                         </View>
                       </TouchableOpacity>
                     )}
@@ -1965,10 +2003,10 @@ export default function Dashboard() {
                 </View>
               ) : (
                 <View className="px-5 mb-8">
-                {is7DayRoomEnded && (
+                {!isPaidJourneyActive && is7DayRoomEnded && (
                   <TouchableOpacity
                     onPress={() => {
-                      setPlansModalReason('plan_expired');
+                      setPlansModalReason('home_banner');
                       setShowPlansModal(true);
                     }}
                     activeOpacity={0.85}
@@ -1990,15 +2028,15 @@ export default function Dashboard() {
                       </View>
                       <View style={{ flex: 1 }}>
                         <Text style={{ fontSize: 13, fontWeight: '800', color: isDark ? '#FFF' : '#111' }}>
-                          7-Day Free Plan Ended
+                          Start your 30-day journey
                         </Text>
                         <Text style={{ fontSize: 11, fontWeight: '500', color: isDark ? '#FFA3BF' : '#be123c', marginTop: 1 }}>
-                          Upgrade to Pro to unlock unlimited connection
+                          Your free game ended · Continue together
                         </Text>
                       </View>
                     </View>
                     <View style={{ backgroundColor: '#FF296D', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 10 }}>
-                      <Text style={{ color: '#FFF', fontSize: 11, fontWeight: '800' }}>View Plans</Text>
+                      <Text style={{ color: '#FFF', fontSize: 11, fontWeight: '800' }}>Continue</Text>
                     </View>
                   </TouchableOpacity>
                 )}
