@@ -52,13 +52,21 @@ export default function RootLayout() {
 
 
   useEffect(() => {
-    // Preload bundled onboarding slides into memory before intro opens
+    // Preload bundled onboarding & home hero slides into memory before screens render
     Asset.loadAsync([
       require('@/assets/images/onboarding_1.webp'),
       require('@/assets/images/onboarding_2.webp'),
       require('@/assets/images/onboarding_3.webp'),
       require('@/assets/images/onboarding_4.webp'),
       require('@/assets/images/onboarding_5.webp'),
+      require('@/assets/images/home_slide_1.webp'),
+      require('@/assets/images/home_slide_2.webp'),
+      require('@/assets/images/home_slide_3.webp'),
+      require('@/assets/images/home_slide_4.webp'),
+      require('@/assets/images/home_slide_5.webp'),
+      require('@/assets/images/home_slide_6.webp'),
+      require('@/assets/images/home_slide_7.webp'),
+      require('@/assets/images/home_slide_8.webp'),
     ]).catch(() => {});
 
     syncCategoryImages().catch(() => {});

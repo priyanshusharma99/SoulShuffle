@@ -19,6 +19,7 @@ import {
   RefreshControl,
 } from "react-native";
 import PendingDaresCarousel from "@/components/PendingDaresCarousel";
+import HomeHeroSlider from "@/components/HomeHeroSlider";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { getCardImage } from '@/utils/cardUtils';
 import { syncCategoryImages } from '@/services/categoryService';
@@ -1797,7 +1798,7 @@ export default function Dashboard() {
               {/* Today's Dare (Hero) */}
               <View className="px-5 mb-8">
                 <View className="w-full h-64 rounded-[32px] overflow-hidden relative bg-[#1a0c10] border border-rose-950/30">
-                  <Image source={require('@/assets/images/couple_beach_sunset.jpg')} style={{ width: '100%', height: '100%' }} resizeMode="cover" />
+                  <HomeHeroSlider />
                   
                   <View className="absolute bottom-5 left-5 right-5 flex-row justify-between items-end">
                     <TouchableOpacity 
@@ -1808,8 +1809,8 @@ export default function Dashboard() {
                       <Ionicons name="arrow-forward" size={16} color="white" />
                     </TouchableOpacity>
                     <View style={{ alignItems: 'flex-end', justifyContent: 'flex-end', paddingBottom: 4 }}>
-                      <Text style={{ fontFamily: Platform.OS === 'ios' ? 'Snell Roundhand' : 'cursive', color: isDark ? '#ffb3c6' : '#333', fontSize: 18, fontStyle: 'italic', textShadowColor: isDark ? 'transparent' : 'rgba(255,255,255,0.7)', textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 3, marginBottom: 2 }}>Small dares</Text>
-                      <Text style={{ fontFamily: Platform.OS === 'ios' ? 'Snell Roundhand' : 'cursive', color: isDark ? '#ffb3c6' : '#FF296D', fontSize: 14, fontStyle: 'italic', textShadowColor: isDark ? 'transparent' : 'rgba(255,255,255,0.7)', textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 3 }}>Big connections ♡</Text>
+                      <Text style={{ fontFamily: Platform.OS === 'ios' ? 'Snell Roundhand' : 'cursive', color: '#FFFFFF', fontSize: 18, fontStyle: 'italic', textShadowColor: 'rgba(0,0,0,0.75)', textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 4, marginBottom: 2 }}>Small dares</Text>
+                      <Text style={{ fontFamily: Platform.OS === 'ios' ? 'Snell Roundhand' : 'cursive', color: '#FF7AA2', fontSize: 14, fontStyle: 'italic', textShadowColor: 'rgba(0,0,0,0.75)', textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 4 }}>Big connections ♡</Text>
                     </View>
                   </View>
                 </View>
