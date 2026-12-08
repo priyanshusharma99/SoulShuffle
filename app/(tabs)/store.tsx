@@ -56,9 +56,9 @@ type PayState = 'idle' | 'processing' | 'failed' | 'unallocated';
 
 const isPaidJourney = (room: Room | null) =>
   !!room &&
-  room.status === 'ACTIVE' &&
-  !!room.partner_id &&
-  room.expiry_type === '30_DAYS';
+  room.expiry_type === '30_DAYS' &&
+  room.status !== 'EXPIRED' &&
+  room.status !== 'COMPLETED';
 
 const EMPTY_AVAILABILITY: PackAvailability = {
   masterCardsLoaded: false,
