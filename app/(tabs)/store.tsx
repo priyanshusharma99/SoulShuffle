@@ -1,981 +1,1506 @@
-import React, { useState, useEffect } from 'react';
+import React, {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 import {
-  View,
-  Text,
-  ScrollView,
-  TouchableOpacity,
-  Platform,
-  StatusBar,
   ActivityIndicator,
+  Animated,
+  FlatList,
   Image,
   Modal,
+  ScrollView,
+  StatusBar,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
   useWindowDimensions,
-  DeviceEventEmitter,
+  View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Ionicons } from '@expo/vector-icons';
-import { useRouter, useLocalSearchParams } from 'expo-router';
+import { LinearGradient } from 'expo-linear-gradient';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { useColorScheme } from '@/hooks/use-color-scheme';
 import { useUserAvatar } from '@/hooks/use-user-avatar';
-import { ANIMATED_AVATARS } from '@/constants/avatars';
+import { resolveAvatarSource } from '@/constants/avatarImages';
 import { useSidebar } from '@/context/SidebarContext';
+import { getActiveRoom, Room } from '@/services/roomService';
+import { CARD_PACKS, CardPack } from '@/constants/cardPacks';
 import {
-  fetchStoreBundles,
-  fetchStoreBundleById,
-  fetchPurchaseHistory,
-  CardBundle,
-  BundlePlan,
-  PurchaseRecord,
-  bypassStorePurchase,
-} from '@/services/storeService';
-import { fetchCards, Card } from '@/services/cardService';
+  buildPackCards,
+  clearPendingPackPurchase,
+  createPackOrderId,
+  fulfillPackOnBackend,
+  loadPackAvailability,
+  loadPendingPackPurchase,
+  logPackPurchased,
+  PackAvailability,
+  PendingPackPurchase,
+  savePendingPackPurchase,
+  saveUnlockedPack,
+  updatePendingPackPurchase,
+} from '@/services/cardPackService';
 import RevenueCatService from '@/services/revenueCatService';
-import { getActiveRoom } from '@/services/roomService';
-import CustomAlertModal, { AlertConfig } from '@/components/CustomAlertModal';
-import { resolveCategoryImageUrl } from '@/services/categoryService';
-import PurchasedCardsSwipeReveal from '@/components/PurchasedCardsSwipeReveal';
-import BundleCardsSwipeCarousel from '@/components/BundleCardsSwipeCarousel';
+import FreePlanEndModal from '@/components/FreePlanEndModal';
 
-const getBundleImage = (bundleName: string, defaultUrl?: string | null) => {
-  const name = (bundleName || '').toLowerCase();
-  if (name.includes('spicy') || name.includes('spark') || name.includes('nights')) {
-    return require('../../assets/images/bundle_spicy.jpg');
-  }
-  if (name.includes('romantic') || name.includes('getaway') || name.includes('adventure') || name.includes('travel') || name.includes('weekend')) {
-    return require('../../assets/images/bundle_romantic.jpg');
-  }
-  if (name.includes('cozy') || name.includes('connection') || name.includes('night') || name.includes('indoor') || name.includes('winter')) {
-    return require('../../assets/images/bundle_cozy.jpg');
-  }
-  
-  if (defaultUrl && defaultUrl.trim() !== '') {
-    return { uri: defaultUrl };
-  }
-  
-  return require('../../assets/images/bundle_cozy.jpg');
+const PINK = '#FF2E7E';
+const DEEP_PINK = '#E11D48';
+const GAP = 18;
+const TILE_W = 96;
+const TILE_GAP = 10;
+
+type PayState = 'idle' | 'processing' | 'failed' | 'unallocated';
+
+const isPaidJourney = (room: Room | null) =>
+  !!room &&
+  room.status === 'ACTIVE' &&
+  !!room.partner_id &&
+  room.expiry_type === '30_DAYS';
+
+const EMPTY_AVAILABILITY: PackAvailability = {
+  masterCardsLoaded: false,
+  masterCards: [],
+  buyerDeckIds: new Set<string>(),
+  partnerDoneIds: new Set<string>(),
+  counts: {},
 };
 
 export default function StoreScreen() {
-  const [customAlert, setCustomAlert] = useState<AlertConfig>({ visible: false, title: '', message: '' });
   const router = useRouter();
   const userAvatar = useUserAvatar();
-  const params = useLocalSearchParams();
-  const buyBundleId = params.buyBundleId as string | undefined;
   const { openSidebar } = useSidebar();
-  const colorScheme = useColorScheme();
-  const isDark = colorScheme === 'dark';
+  const isDark = useColorScheme() === 'dark';
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
 
-  // Loading & Data States
+  const cardWidth = Math.min(330, Math.round(width * 0.78));
+  const cardHeight = Math.round(cardWidth * 1.42);
+  const snap = cardWidth + GAP;
+  const sidePad = Math.max(20, Math.round((width - cardWidth) / 2));
+
   const [loading, setLoading] = useState(true);
-  const [bundles, setBundles] = useState<CardBundle[]>([]);
-  const [purchases, setPurchases] = useState<PurchaseRecord[]>([]);
-  const [isInRoom, setIsInRoom] = useState(false);
-  const [roomStatus, setRoomStatus] = useState<{
-    hasRoom: boolean;
-    isActive: boolean;
-    isWaiting: boolean;
-    is30Days: boolean;
-    expiryType: string | null;
-  }>({
-    hasRoom: false,
-    isActive: false,
-    isWaiting: false,
-    is30Days: false,
-    expiryType: null,
-  });
-  const [masterCards, setMasterCards] = useState<Card[]>([]);
-  const [bundlePreviewCards, setBundlePreviewCards] = useState<any[]>([]);
+  const [is30Days, setIs30Days] = useState(false);
+  const [availability, setAvailability] =
+    useState<PackAvailability>(EMPTY_AVAILABILITY);
+  const [index, setIndex] = useState(0);
 
-  // Purchase Modal State
-  const [selectedBundle, setSelectedBundle] = useState<CardBundle | null>(null);
-  const [selectedPlan, setSelectedPlan] = useState<BundlePlan | null>(null);
-  const [checkoutVisible, setCheckoutVisible] = useState(false);
-  const [buying, setBuying] = useState(false);
-  const [purchaseSuccess, setPurchaseSuccess] = useState(false);
-  const [unlockedCards, setUnlockedCards] = useState<any[]>([]);
-  const [hasAutoOpened, setHasAutoOpened] = useState(false);
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [selectedPack, setSelectedPack] = useState<CardPack | null>(null);
+  const [payState, setPayState] = useState<PayState>('idle');
+  const [payError, setPayError] = useState<string | null>(null);
+  const [pending, setPending] = useState<PendingPackPurchase | null>(null);
+  const [lastAttempt, setLastAttempt] = useState<{
+    pack: CardPack;
+    orderId: string;
+    cards: any[];
+    transactionId?: string;
+    room: Room | null;
+  } | null>(null);
 
-  // Step state: 'details' -> 'google_pay_window' -> 'processing'
-  const [paymentStep, setPaymentStep] = useState<'details' | 'google_pay_window' | 'processing'>('details');
-  const [processingStatus, setProcessingStatus] = useState('Connecting to Google Play Billing...');
-  const [lastOrderId, setLastOrderId] = useState('GPA.3920-5819-2049');
+  const [showPlans, setShowPlans] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+  const toastAnim = useRef(new Animated.Value(0)).current;
+  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const skeletonAnim = useRef(new Animated.Value(0.35)).current;
 
-  // Fallback Bundles for Sandbox / Offline
-  const DUMMY_BUNDLES: CardBundle[] = [
-    {
-      id: 'e6b13560-04f3-45b7-988b-1900e12369d0',
-      name: 'Spicy Dare Bundle (10 Cards)',
-      description: 'Ignite passion with bold, intimate, and adventurous dares designed to bring you closer.',
-      image_url: 'https://newgirlfriend.ai/wp-content/uploads/2025/12/Why-Play-Spicy-Truth-or-Dare-Questions-as-a-Couple.jpg',
-      is_active: true,
-      bundle_plans: [
-        { id: '880b6215-eb4a-4f89-8beb-532789cd7a3f', bundle_id: 'e6b13560-04f3-45b7-988b-1900e12369d0', card_count: 10, price: 10, store_product_id: 'bundle_spicy_10' } as any,
-      ],
+  const carouselRef = useRef<FlatList<CardPack>>(null);
+  const tilesRef = useRef<ScrollView>(null);
+  const buyingRef = useRef(false);
+  const initializedRef = useRef(false);
+
+  const pageBg = isDark ? '#0F0608' : '#FDFAF9';
+  const titleColor = isDark ? '#FFFFFF' : '#170B10';
+  const subtitleColor = isDark
+    ? 'rgba(255,255,255,0.55)'
+    : 'rgba(23,11,16,0.55)';
+  const sectionColor = isDark ? '#FFFFFF' : '#170B10';
+  const dotInactive = isDark
+    ? 'rgba(255,255,255,0.16)'
+    : 'rgba(23,11,16,0.14)';
+
+  const showToast = useCallback(
+    (message: string) => {
+      setToast(message);
+      toastAnim.stopAnimation();
+      Animated.timing(toastAnim, {
+        toValue: 1,
+        duration: 200,
+        useNativeDriver: true,
+      }).start();
+      if (toastTimer.current) clearTimeout(toastTimer.current);
+      toastTimer.current = setTimeout(() => {
+        Animated.timing(toastAnim, {
+          toValue: 0,
+          duration: 220,
+          useNativeDriver: true,
+        }).start(() => setToast(null));
+      }, 3400);
     },
-    {
-      id: 'dummy-romance',
-      name: 'Romantic Getaway ✈️',
-      description: 'Create unforgettable memories with outdoor dates, cute surprise tasks, and playful challenges.',
-      image_url: 'https://images.unsplash.com/photo-1507525428034-b723cf961d3e?w=500&h=400&fit=crop',
-      is_active: true,
-      bundle_plans: [
-        { id: 'plan-romance-1', bundle_id: 'dummy-romance', card_count: 15, price: 149, store_product_id: 'bundle_spicy_10' } as any,
-      ],
+    [toastAnim]
+  );
+
+  useEffect(
+    () => () => {
+      if (toastTimer.current) clearTimeout(toastTimer.current);
     },
-    {
-      id: 'dummy-cozy',
-      name: 'Cozy Connection 🕯️',
-      description: 'Warm, relaxing inside-the-house cards to connect deeply on lazy Sunday mornings or rainy evenings.',
-      image_url: 'https://images.unsplash.com/photo-1513694203232-719a280e022f?w=500&h=400&fit=crop',
-      is_active: true,
-      bundle_plans: [
-        { id: 'plan-cozy-1', bundle_id: 'dummy-cozy', card_count: 20, price: 99, store_product_id: 'bundle_spicy_10' } as any,
-      ],
-    },
-  ];
+    []
+  );
 
-  const resolveBundleCards = (bundle: CardBundle | null, pool: any[], targetCount: number = 10) => {
-    if (!bundle) return [];
-    let initial: any[] = [];
-    if ((bundle as any).cards && Array.isArray((bundle as any).cards) && (bundle as any).cards.length > 0) {
-      initial = (bundle as any).cards;
-    } else if (bundle.bundle_cards && Array.isArray(bundle.bundle_cards) && bundle.bundle_cards.length > 0) {
-      initial = bundle.bundle_cards.map((bc: any) => bc.cards || bc).filter(Boolean);
-    }
+  useEffect(() => {
+    if (!loading) return;
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(skeletonAnim, {
+          toValue: 0.85,
+          duration: 750,
+          useNativeDriver: true,
+        }),
+        Animated.timing(skeletonAnim, {
+          toValue: 0.3,
+          duration: 750,
+          useNativeDriver: true,
+        }),
+      ])
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [loading, skeletonAnim]);
 
-    const bName = (bundle.name || '').toLowerCase();
-
-    // Match real master cards that match this bundle's theme
-    const matched = (pool || []).filter((c: any) => {
-      const cat = (c.card_categories?.name || c.category_name || '').toLowerCase();
-      const cName = (c.name || '').toLowerCase();
-      const desc = (c.power_description || '').toLowerCase();
-
-      if (bName.includes('spicy') || bName.includes('spark') || bName.includes('night')) {
-        return cat.includes('spicy') || cat.includes('intima') || cat.includes('passion') || desc.includes('kiss') || desc.includes('touch') || desc.includes('tease') || cName.includes('freeze');
-      }
-      if (bName.includes('romance') || bName.includes('romantic') || bName.includes('getaway')) {
-        return cat.includes('romance') || cat.includes('love') || cat.includes('care') || cat.includes('repair') || desc.includes('hug') || desc.includes('date');
-      }
-      return cat.includes('fun') || cat.includes('play') || cat.includes('novelty');
-    });
-
-    const candidates = [...initial, ...matched, ...(pool || [])];
-    const seen = new Set<string>();
-    const unique = candidates.filter((c: any) => {
-      if (!c || !c.name) return false;
-      const key = String(c.id || c.name);
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
-
-    const chosen = (unique.length > 0 ? unique : pool).slice(0, targetCount);
-
-    return chosen.map((c: any, idx: number) => {
-      const catName = (c.card_categories?.name || bundle.name.split(' ')[0] || 'SPICY').toUpperCase();
-      const catImgUrl = resolveCategoryImageUrl(c.card_categories?.name ? c : { category: catName, ...c });
-      return {
-        id: c.id || `card-${idx}`,
-        title: c.name || 'Dare Card',
-        description: c.power_description || c.attributes?.description || 'Exclusive dare card from this bundle.',
-        category: catName,
-        categoryImage: catImgUrl,
-        difficulty: (c.attributes?.difficulty || 'MEDIUM').toUpperCase(),
-        time: c.attributes?.time || 'Tonight',
-        stars: c.attributes?.stars || 3,
-        image: { uri: catImgUrl },
-      };
-    });
-  };
-
-  const loadData = async () => {
+  const load = useCallback(async () => {
+    if (!initializedRef.current) setLoading(true);
     try {
-      setLoading(true);
-      // Check room status: must be ACTIVE 30-DAY room and partner must be joined
-      const room = await getActiveRoom().catch(() => null);
-      const isRoomActive = !!room && room.status === 'ACTIVE' && !!room.partner_id;
-      const is30Days = isRoomActive && room?.expiry_type === '30_DAYS';
-      setIsInRoom(is30Days);
-      setRoomStatus({
-        hasRoom: !!room,
-        isActive: isRoomActive,
-        isWaiting: room?.status === 'WAITING',
-        is30Days,
-        expiryType: room?.expiry_type || null,
-      });
+      const activeRoom = await getActiveRoom().catch(() => null);
+      setIs30Days(isPaidJourney(activeRoom));
 
-      // Load bundles, purchases, and master cards in parallel
-      const [fetchedBundles, fetchedPurchases, fetchedCards] = await Promise.all([
-        fetchStoreBundles().catch(() => []),
-        fetchPurchaseHistory().catch(() => []),
-        fetchCards().catch(() => []),
-      ]);
+      const avail = await loadPackAvailability(activeRoom);
+      setAvailability(avail);
 
-      if (fetchedBundles && fetchedBundles.length > 0) {
-        setBundles(fetchedBundles);
-      } else {
-        setBundles(DUMMY_BUNDLES);
-      }
-
-      setPurchases(fetchedPurchases || []);
-
-      if (Array.isArray(fetchedCards) && fetchedCards.length > 0) {
-        setMasterCards(fetchedCards);
-      }
-    } catch (e) {
-      console.log('Failed to load store data:', e);
-      setBundles(DUMMY_BUNDLES);
+      const pendingPurchase = await loadPendingPackPurchase();
+      setPending(pendingPurchase);
+    } catch (error) {
+      console.warn('[Store] Load error:', error);
     } finally {
+      initializedRef.current = true;
       setLoading(false);
     }
-  };
-
-  useEffect(() => {
-    loadData();
   }, []);
 
-  useEffect(() => {
-    if (!loading && bundles.length > 0 && buyBundleId && !hasAutoOpened) {
-      const bundleToOpen = bundles.find(b => b.id === buyBundleId);
-      if (bundleToOpen) {
-        handleSelectBundle(bundleToOpen);
-        setHasAutoOpened(true);
+  useFocusEffect(
+    useCallback(() => {
+      load();
+    }, [load])
+  );
+
+  const scrollToIndex = useCallback(
+    (nextIndex: number, animated = true) => {
+      const clamped = Math.max(0, Math.min(CARD_PACKS.length - 1, nextIndex));
+      setIndex(clamped);
+      carouselRef.current?.scrollToOffset({
+        offset: clamped * snap,
+        animated,
+      });
+      tilesRef.current?.scrollTo({
+        x: Math.max(0, clamped * (TILE_W + TILE_GAP) - 40),
+        animated,
+      });
+    },
+    [snap]
+  );
+
+  const openPack = useCallback(
+    async (pack: CardPack) => {
+      if (!is30Days) return;
+      const count = availability.counts[pack.id];
+      if (
+        availability.masterCardsLoaded &&
+        typeof count === 'number' &&
+        count < pack.cardCount
+      )
+        return;
+
+      buyingRef.current = false;
+      setSelectedPack(pack);
+      setPayState('idle');
+      setPayError(null);
+      setLastAttempt(null);
+      setSheetOpen(true);
+
+      // If the 30-day journey ended while the screen was open, close the sheet
+      // and show the free-game state.
+      const activeRoom = await getActiveRoom().catch(() => null);
+      if (!isPaidJourney(activeRoom)) {
+        setIs30Days(false);
+        setSheetOpen(false);
+        showToast('Packs unlock on your 30-day journey');
       }
-    }
-  }, [loading, bundles, buyBundleId, hasAutoOpened]);
+    },
+    [availability.counts, is30Days, showToast]
+  );
 
-  const handleSelectBundle = async (bundle: CardBundle) => {
-    // Re-verify room status before opening checkout
-    let room: any = null;
-    try {
-      room = await getActiveRoom();
-    } catch (e) {}
+  const closeSheet = useCallback(() => {
+    if (payState === 'processing') return;
+    setSheetOpen(false);
+    setPayState('idle');
+    setPayError(null);
+  }, [payState]);
 
-    const isRoomActive = !!room && room.status === 'ACTIVE' && !!room.partner_id;
-    const is30Days = isRoomActive && room?.expiry_type === '30_DAYS';
-    setIsInRoom(is30Days);
-    setRoomStatus({
-      hasRoom: !!room,
-      isActive: isRoomActive,
-      isWaiting: room?.status === 'WAITING',
-      is30Days,
-      expiryType: room?.expiry_type || null,
-    });
-
-    if (!room) {
-      setCustomAlert({
-        visible: true,
-        title: '30-Day Room Required',
-        message: 'Card bundles are exclusive to 30-Day VIP Rooms. Create or join an active 30-Day room with your partner to unlock and play custom card packs.',
-        confirmText: 'Go to Home',
-        cancelText: 'Cancel',
-        onConfirm: () => router.push('/'),
-        onCancel: () => {},
-      });
-      return;
-    }
-
-    if (room.status === 'WAITING') {
-      setCustomAlert({
-        visible: true,
-        title: 'Partner Must Join First',
-        message: 'Your 30-Day room is waiting for your partner to join. Please share your room code and connect before purchasing cards so they can be unlocked in your shared game.',
-        confirmText: 'Go to Home',
-        cancelText: 'Cancel',
-        onConfirm: () => router.push('/'),
-        onCancel: () => {},
-      });
-      return;
-    }
-
-    if (room.expiry_type !== '30_DAYS') {
-      setCustomAlert({
-        visible: true,
-        title: 'Exclusive to 30-Day Rooms',
-        message: 'Card bundles cannot be purchased in 7-Day Free Rooms. Upgrade to an active 30-Day VIP Room (₹99) with your partner to unlock and play custom card packs!',
-        confirmText: 'Go to Home to Upgrade',
-        cancelText: 'Cancel',
-        onConfirm: () => router.push('/'),
-        onCancel: () => {},
-      });
-      return;
-    }
-
-    setSelectedBundle(bundle);
-    const plans = bundle.bundle_plans || bundle.plans || [];
-    const activePlan = plans && plans.length > 0 ? plans[0] : {
-      id: '880b6215-eb4a-4f89-8beb-532789cd7a3f',
-      bundle_id: bundle.id,
-      price: 10,
-      card_count: 10,
-      store_product_id: 'bundle_spicy_10'
-    } as any;
-    setSelectedPlan(activePlan);
-
-    // Compute real database cards for carousel
-    const resolved = resolveBundleCards(bundle, masterCards, activePlan.card_count || 10);
-    setBundlePreviewCards(resolved);
-
-    setCheckoutVisible(true);
-    setPurchaseSuccess(false);
-    setPaymentStep('details');
-
-    // Async fetch full bundle details (if available from backend)
-    if (bundle.id && !bundle.id.startsWith('dummy')) {
-      fetchStoreBundleById(bundle.id).then((full) => {
-        if (full && (full as any).cards && (full as any).cards.length > 0) {
-          const fresh = resolveBundleCards(full, masterCards, activePlan.card_count || 10);
-          if (fresh.length > 0) {
-            setBundlePreviewCards(fresh);
-          }
-        }
-      }).catch(() => {});
-    }
-  };
-
-  const executeGooglePayment = async () => {
-    if (!selectedBundle || !selectedPlan) {
-      setCustomAlert({ visible: true, title: 'Error', message: 'Please select a valid bundle and plan.' });
-      return;
-    }
-
-    // ── CRITICAL CHECK: Verify active 30-DAY room BEFORE charging user money ──
-    let currentRoom: any = null;
-    try {
-      currentRoom = await getActiveRoom();
-    } catch (e) {}
-
-    const is30DaysActive = !!currentRoom && currentRoom.status === 'ACTIVE' && !!currentRoom.partner_id && currentRoom.expiry_type === '30_DAYS';
-    if (!is30DaysActive) {
-      setBuying(false);
-      setPaymentStep('details');
-      setCheckoutVisible(false);
-
-      if (!currentRoom) {
-        setCustomAlert({
-          visible: true,
-          title: 'Active 30-Day Room Required',
-          message: 'You need an active 30-Day couple room to unlock and play these cards. No payment was charged.',
-          confirmText: 'Go to Home',
-          cancelText: 'Cancel',
-          onConfirm: () => router.push('/'),
-          onCancel: () => {},
-        });
-      } else if (currentRoom.status === 'WAITING') {
-        setCustomAlert({
-          visible: true,
-          title: 'Partner Must Join First',
-          message: 'Your room is still waiting for your partner. Please have your partner connect before purchasing card packs. No payment was charged.',
-          confirmText: 'Go to Home',
-          cancelText: 'Cancel',
-          onConfirm: () => router.push('/'),
-          onCancel: () => {},
-        });
-      } else {
-        setCustomAlert({
-          visible: true,
-          title: 'Exclusive to 30-Day Rooms',
-          message: 'Card bundles cannot be purchased in 7-Day Free Rooms. Upgrade to a 30-Day VIP Room with your partner first. No payment was charged.',
-          confirmText: 'Go to Home',
-          cancelText: 'Cancel',
-          onConfirm: () => router.push('/'),
-          onCancel: () => {},
-        });
-      }
-      return;
-    }
-
-    setBuying(true);
-    setPaymentStep('processing');
-    setProcessingStatus('Connecting to Google Play Billing...');
-
-    // Resolve the In-App Purchase SKU (registered in Google Play Console)
-    const playSku = (selectedPlan as any)?.store_product_id || 'bundle_spicy_10';
+  const handlePay = useCallback(async () => {
+    if (!selectedPack || buyingRef.current) return;
+    const pack = selectedPack;
+    buyingRef.current = true;
+    setPayState('processing');
+    setPayError(null);
 
     try {
-      // Step 1: Prompt Google Play native IAP via RevenueCat (if available in binary)
-      let purchaseRes: any = null;
-      try {
-        purchaseRes = await RevenueCatService.purchaseProduct(playSku);
-      } catch (rcErr: any) {
-        console.log('[Store] Native Google Play IAP call skipped/fallback:', rcErr?.message);
-      }
-
-      // If user cancelled the Google Play dialog
-      if (purchaseRes?.cancelled) {
-        setBuying(false);
-        setPaymentStep('google_pay_window');
+      // 1. Never charge unless the 30-day journey is still active.
+      const activeRoom = await getActiveRoom().catch(() => null);
+      if (!activeRoom || !isPaidJourney(activeRoom)) {
+        buyingRef.current = false;
+        setSheetOpen(false);
+        setPayState('idle');
+        setIs30Days(false);
+        showToast('Packs unlock on your 30-day journey');
         return;
       }
 
-      setProcessingStatus('Allocating cards to your active room deck...');
+      // 2. Re-check the deck right before charging.
+      const avail = await loadPackAvailability(activeRoom);
+      setAvailability(avail);
 
-      // Step 2: Ensure backend room receives newly purchased cards
-      const targetBundleId = selectedBundle.id.startsWith('dummy') || selectedBundle.id.startsWith('mock')
-        ? 'e6b13560-04f3-45b7-988b-1900e12369d0'
-        : selectedBundle.id;
-
-      const targetPlanId = selectedPlan.id.startsWith('dummy') || selectedPlan.id.startsWith('mock') || selectedPlan.id.startsWith('plan-')
-        ? '880b6215-eb4a-4f89-8beb-532789cd7a3f'
-        : selectedPlan.id;
-
-      await bypassStorePurchase(targetBundleId, targetPlanId);
-
-      // Prepare unlocked cards list for the reveal popup
-      let cardsToReveal: any[] = [];
-      if (bundlePreviewCards.length > 0) {
-        cardsToReveal = bundlePreviewCards;
-      } else if (selectedBundle?.bundle_cards && selectedBundle.bundle_cards.length > 0) {
-        cardsToReveal = selectedBundle.bundle_cards.map((bc: any, idx: number) => {
-          const catName = (bc.cards?.card_categories?.name || selectedBundle.name.split(' ')[0]).toUpperCase();
-          const catImgUrl = resolveCategoryImageUrl(bc.cards || { category: catName });
-          return {
-            id: bc.cards?.id || bc.card_id || `unlocked-${idx}`,
-            title: bc.cards?.name || 'Intimate Dare',
-            description: bc.cards?.power_description || 'A special dare unlocked from your card bundle.',
-            category: catName,
-            categoryImage: catImgUrl,
-            image: { uri: catImgUrl },
-          };
-        });
-      } else {
-        cardsToReveal = resolveBundleCards(selectedBundle, masterCards, selectedPlan.card_count || 10);
+      if (!avail.masterCardsLoaded) {
+        buyingRef.current = false;
+        setPayState('failed');
+        setPayError(
+          "We couldn't load the cards just now. You weren't charged."
+        );
+        return;
       }
-      setUnlockedCards(cardsToReveal);
 
-      // Save unlocked bundle details for Dares screen & NEW badges
-      const newlyUnlocked = {
-        roomId: currentRoom?.id || '',
-        bundleId: targetBundleId,
-        bundleName: selectedBundle.name,
-        bundleImage: selectedBundle.image_url,
-        bundleCategory: (selectedBundle.name || 'SPICY').split(' ')[0].toUpperCase(),
-        cardCount: selectedPlan.card_count || cardsToReveal.length,
-        cardIds: cardsToReveal.map(c => String(c.id)),
-        cards: cardsToReveal,
-        unlockedAt: new Date().toISOString(),
+      const availableCount = avail.counts[pack.id] ?? 0;
+      if (availableCount < pack.cardCount) {
+        buyingRef.current = false;
+        setPayState('failed');
+        setPayError(
+          "You've played all of these cards. Nothing was charged — try another pack."
+        );
+        return;
+      }
+
+      // Never charge twice while a previous pack still needs restoring.
+      const leftover = await loadPendingPackPurchase();
+      if (leftover) {
+        setPending(leftover);
+        setSheetOpen(false);
+        setPayState('idle');
+        buyingRef.current = false;
+        showToast(
+          "Restore your last pack first — you won't be charged again."
+        );
+        return;
+      }
+
+      const orderId = createPackOrderId();
+      const pendingRecord: PendingPackPurchase = {
+        orderId,
+        packId: pack.id,
+        roomId: activeRoom.id,
+        productId: pack.productId,
+        createdAt: new Date().toISOString(),
+        stage: 'paying',
       };
-      await AsyncStorage.setItem('@soulshuffle_last_unlocked_pack', JSON.stringify(newlyUnlocked));
+      await savePendingPackPurchase(pendingRecord);
+      setPending(pendingRecord);
 
-      try {
-        const storedPacksRaw = await AsyncStorage.getItem('@soulshuffle_unlocked_packs');
-        const packsMap = storedPacksRaw ? JSON.parse(storedPacksRaw) : {};
-        packsMap[targetBundleId] = {
-          ...newlyUnlocked,
-          cardCount: (packsMap[targetBundleId]?.cardCount || 0) + (selectedPlan.card_count || cardsToReveal.length)
-        };
-        await AsyncStorage.setItem('@soulshuffle_unlocked_packs', JSON.stringify(packsMap));
-      } catch (e) {}
+      // 3. Open the store payment sheet.
+      const payment = await RevenueCatService.purchaseConsumable(pack.productId);
 
-      // Invalidate local caches so Dares tab fetches fresh deck
-      await AsyncStorage.removeItem('@soulshuffle_dares_cache');
-      await AsyncStorage.removeItem('cachedDeckCards');
+      if (payment.cancelled) {
+        await clearPendingPackPurchase();
+        setPending(null);
+        buyingRef.current = false;
+        setPayState('idle');
+        return;
+      }
 
-      // Notify Dares screen and Dashboard to reload deck immediately
-      DeviceEventEmitter.emit('app:refreshDares', { newlyUnlockedPack: newlyUnlocked });
-      DeviceEventEmitter.emit('app:refreshDashboard');
+      if (!payment.success) {
+        await clearPendingPackPurchase();
+        setPending(null);
+        buyingRef.current = false;
+        setPayState('failed');
+        setPayError(
+          payment.unavailable
+            ? payment.error ||
+                'This pack is not available yet. Please try again later.'
+            : "Your payment didn't go through. Try again."
+        );
+        return;
+      }
 
-      const randDigits = () => Math.floor(1000 + Math.random() * 9000);
-      setLastOrderId(`GPA.${randDigits()}-${randDigits()}-${randDigits()}`);
-      setPurchaseSuccess(true);
-      loadData();
-    } catch (err: any) {
-      console.error('[Store] Purchase error:', err);
-      setCustomAlert({
-        visible: true,
-        title: 'Purchase Failed',
-        message: err?.response?.data?.message || err?.message || 'Failed to complete Google Play transaction. Please try again.',
+      // 4. Payment succeeded. Pick the 3 cards and save them locally first so
+      // the user can see them immediately.
+      const cards = buildPackCards(pack, avail);
+      const updatedPending = await updatePendingPackPurchase({
+        stage: 'delivering',
+        cards,
+        transactionId: payment.transactionId,
       });
-      setPaymentStep('google_pay_window');
-    } finally {
-      setBuying(false);
+      setPending(updatedPending || pendingRecord);
+
+      await saveUnlockedPack(pack, activeRoom, cards, orderId);
+      logPackPurchased(pack);
+
+      setAvailability((previous) => ({
+        ...previous,
+        counts: {
+          ...previous.counts,
+          [pack.id]: Math.max(
+            0,
+            (previous.counts[pack.id] ?? cards.length) - cards.length
+          ),
+        },
+      }));
+
+      const attempt = {
+        pack,
+        orderId,
+        cards,
+        transactionId: payment.transactionId,
+        room: activeRoom,
+      };
+      setLastAttempt(attempt);
+
+      // 5. Sync the deck on the backend. Retry twice before showing the
+      // "restore" state.
+      let fulfilled = false;
+      for (let i = 0; i < 3 && !fulfilled; i += 1) {
+        const result = await fulfillPackOnBackend(
+          pack,
+          activeRoom,
+          orderId,
+          cards,
+          payment.transactionId
+        );
+        fulfilled = result.ok;
+      }
+
+      buyingRef.current = false;
+
+      if (fulfilled) {
+        await clearPendingPackPurchase();
+        setPending(null);
+        setSheetOpen(false);
+        setPayState('idle');
+        showToast('3 cards added to your deck');
+        loadPackAvailability(activeRoom).then(setAvailability).catch(() => {});
+      } else {
+        setPayState('unallocated');
+      }
+    } catch (error: any) {
+      console.warn('[Store] Purchase error:', error);
+      buyingRef.current = false;
+      setPayState('failed');
+      setPayError(
+        error?.message || "Your payment didn't go through. Try again."
+      );
     }
-  };
+  }, [selectedPack, showToast]);
 
-  const renderBundles = () => {
-    return (
-      <View className="flex-row flex-wrap justify-between px-6 mt-4">
-        {bundles.map((bundle) => {
-          const plans = bundle.bundle_plans || bundle.plans || [];
-          const startingPrice = plans.length > 0
-            ? Math.min(...plans.map(p => p.price))
-            : 10;
+  const handleRestoreAttempt = useCallback(async () => {
+    if (!lastAttempt || buyingRef.current) return;
+    buyingRef.current = true;
+    setPayState('processing');
+    setPayError(null);
 
-          return (
-            <TouchableOpacity
-              key={bundle.id}
-              className="bg-white dark:bg-[#271318] rounded-2xl border border-slate-100 dark:border-rose-950/20 shadow-sm dark:shadow-none overflow-hidden mb-5 w-[48%] active:opacity-90"
-              onPress={() => handleSelectBundle(bundle)}
-            >
-              {/* Banner Image */}
-              <View className="h-28 w-full relative">
-                <Image
-                  source={getBundleImage(bundle.name, bundle.image_url)}
-                  className="w-full h-full object-cover"
-                />
-                {/* Cards badge */}
-                <View className="absolute top-2 right-2 bg-black/70 px-2 py-0.5 rounded-full">
-                  <Text className="text-white text-[8px] font-black uppercase tracking-wider">
-                    {plans?.[0]?.card_count || 10} Cards
-                  </Text>
-                </View>
-              </View>
+    const { pack, orderId, cards, transactionId, room: attemptRoom } =
+      lastAttempt;
 
-              {/* Info Section */}
-              <View className="p-3">
-                <Text className="text-sm font-black text-slate-900 dark:text-white tracking-tight" numberOfLines={1}>
-                  {bundle.name}
+    let fulfilled = false;
+    for (let i = 0; i < 3 && !fulfilled; i += 1) {
+      const result = await fulfillPackOnBackend(
+        pack,
+        attemptRoom,
+        orderId,
+        cards,
+        transactionId
+      );
+      fulfilled = result.ok;
+    }
+
+    buyingRef.current = false;
+
+    if (fulfilled) {
+      await clearPendingPackPurchase();
+      setPending(null);
+      setSheetOpen(false);
+      setPayState('idle');
+      showToast('3 cards added to your deck');
+      loadPackAvailability(attemptRoom).then(setAvailability).catch(() => {});
+    } else {
+      setPayState('unallocated');
+      setPayError(
+        'Still syncing. Your cards are saved on this phone — no need to pay again.'
+      );
+    }
+  }, [lastAttempt, showToast]);
+
+  const handleRestorePending = useCallback(async () => {
+    if (!pending || buyingRef.current) return;
+    const pack = CARD_PACKS.find((item) => item.id === pending.packId);
+    if (!pack) {
+      await clearPendingPackPurchase();
+      setPending(null);
+      showToast('This pack is no longer available.');
+      return;
+    }
+
+    buyingRef.current = true;
+    try {
+      const activeRoom = await getActiveRoom().catch(() => null);
+
+      if (
+        !isPaidJourney(activeRoom) ||
+        !activeRoom ||
+        (pending.roomId && activeRoom.id !== pending.roomId)
+      ) {
+        showToast(
+          'This pack belongs to an earlier journey. Contact support with your order ID for a refund.'
+        );
+        return;
+      }
+
+      let cards = pending.cards;
+      if (!Array.isArray(cards) || cards.length < pack.cardCount) {
+        const avail = await loadPackAvailability(activeRoom);
+        if (!avail.masterCardsLoaded) {
+          showToast("We couldn't load your deck. Please try again.");
+          return;
+        }
+        cards = buildPackCards(pack, avail);
+        await updatePendingPackPurchase({ stage: 'delivering', cards });
+      }
+
+      await saveUnlockedPack(pack, activeRoom, cards, pending.orderId);
+
+      let fulfilled = false;
+      for (let i = 0; i < 3 && !fulfilled; i += 1) {
+        const result = await fulfillPackOnBackend(
+          pack,
+          activeRoom,
+          pending.orderId,
+          cards,
+          pending.transactionId
+        );
+        fulfilled = result.ok;
+      }
+
+      if (fulfilled) {
+        await clearPendingPackPurchase();
+        setPending(null);
+        showToast('3 cards added to your deck');
+        loadPackAvailability(activeRoom).then(setAvailability).catch(() => {});
+      } else {
+        showToast(
+          "Still syncing — no need to pay again. We'll keep your pack safe."
+        );
+      }
+    } finally {
+      buyingRef.current = false;
+    }
+  }, [pending, showToast]);
+
+  const renderPackCard = useCallback(
+    ({ item, index: itemIndex }: { item: CardPack; index: number }) => {
+      const active = itemIndex === index;
+      const count = availability.counts[item.id];
+      const soldOut =
+        is30Days &&
+        availability.masterCardsLoaded &&
+        typeof count === 'number' &&
+        count < item.cardCount;
+      const locked = !is30Days;
+
+      return (
+        <TouchableOpacity
+          activeOpacity={0.92}
+          onPress={() => openPack(item)}
+          disabled={locked || soldOut}
+          style={[
+            styles.packCardWrap,
+            {
+              width: cardWidth,
+              height: cardHeight,
+              marginRight: GAP,
+              opacity: locked ? 0.72 : soldOut ? 0.45 : active ? 1 : 0.72,
+              transform: [{ scale: active ? 1 : 0.98 }],
+            },
+          ]}
+        >
+          <View
+            style={[
+              styles.packCard,
+              {
+                borderColor: active
+                  ? 'rgba(255,46,126,0.65)'
+                  : 'rgba(255,255,255,0.08)',
+              },
+            ]}
+          >
+            <Image
+              source={
+                typeof item.image === 'number' ? item.image : { uri: item.image }
+              }
+              style={{ width: '100%', height: '100%', position: 'absolute', top: 0, left: 0 }}
+              resizeMode="cover"
+            />
+
+            <View style={styles.tagPill}>
+              <Text style={styles.tagText}>{item.tag}</Text>
+            </View>
+
+            <View style={styles.packCardContent}>
+              <Text style={styles.packName}>{item.name}</Text>
+              <Text style={styles.packDescription} numberOfLines={3}>
+                {item.description}
+              </Text>
+
+              <View style={styles.packFooter}>
+                <Text style={styles.packPrice}>
+                  {soldOut
+                    ? "You've played them all 🎉"
+                    : `${item.cardCount} cards · ₹${item.price}`}
                 </Text>
-                <Text className="text-slate-500 dark:text-slate-400 text-[10px] font-semibold mt-1 leading-4 h-8" numberOfLines={2}>
-                  {bundle.description}
-                </Text>
-
-                <View className="flex-row items-center justify-between mt-3 pt-2 border-t border-slate-100 dark:border-rose-950/10">
-                  <View className="flex-row items-center gap-1">
-                    <Ionicons name="logo-google-playstore" size={11} color="#01875f" />
-                    <Text className="text-[#01875f] dark:text-emerald-400 font-bold text-[9px] uppercase tracking-wide">
-                      Google Play
-                    </Text>
+                {!soldOut && (
+                  <View
+                    style={[
+                      styles.packArrow,
+                      {
+                        backgroundColor: locked
+                          ? 'rgba(255,255,255,0.14)'
+                          : PINK,
+                      },
+                    ]}
+                  >
+                    <Ionicons
+                      name={locked ? 'lock-closed' : 'arrow-forward'}
+                      size={18}
+                      color="#FFFFFF"
+                    />
                   </View>
-                  <Text className="text-[#e11d48] dark:text-rose-400 font-extrabold text-[13px]">
-                    ₹{startingPrice}
-                  </Text>
-                </View>
+                )}
               </View>
-            </TouchableOpacity>
-          );
-        })}
-      </View>
-    );
-  };
+            </View>
+          </View>
+        </TouchableOpacity>
+      );
+    },
+    [availability.counts, cardHeight, cardWidth, index, is30Days, openPack]
+  );
+
+  const renderTile = useCallback(
+    (pack: CardPack, itemIndex: number) => {
+      const active = itemIndex === index;
+      const count = availability.counts[pack.id];
+      const soldOut =
+        is30Days &&
+        availability.masterCardsLoaded &&
+        typeof count === 'number' &&
+        count < pack.cardCount;
+      const locked = !is30Days;
+
+      return (
+        <TouchableOpacity
+          key={pack.id}
+          activeOpacity={0.85}
+          onPress={() => scrollToIndex(itemIndex)}
+          style={styles.tileWrap}
+        >
+          <View
+            style={[
+              styles.tileImageWrap,
+              {
+                borderColor: active ? PINK : 'rgba(255,255,255,0.10)',
+                borderWidth: active ? 2 : 1,
+                opacity: soldOut ? 0.55 : 1,
+              },
+            ]}
+          >
+            <Image
+              source={
+                typeof pack.image === 'number'
+                  ? pack.image
+                  : { uri: pack.image }
+              }
+              style={{ width: '100%', height: '100%' }}
+              resizeMode="cover"
+            />
+          </View>
+          <Text
+            numberOfLines={2}
+            style={[
+              styles.tileName,
+              { color: active ? titleColor : subtitleColor },
+            ]}
+          >
+            {pack.name}
+          </Text>
+        </TouchableOpacity>
+      );
+    },
+    [
+      availability.counts,
+      index,
+      is30Days,
+      scrollToIndex,
+      subtitleColor,
+      titleColor,
+    ]
+  );
+
+  const sheetPack = selectedPack;
+  const busy = payState === 'processing';
 
   return (
-    <View
-      style={{ flex: 1, backgroundColor: isDark ? '#0F0608' : '#fdfaf9', paddingTop: insets.top }}
-    >
+    <View style={{ flex: 1, backgroundColor: pageBg, paddingTop: insets.top }}>
       <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
 
       <ScrollView
         showsVerticalScrollIndicator={false}
-        contentContainerStyle={{ paddingBottom: 110 }}
+        contentContainerStyle={{ paddingBottom: 130 }}
       >
-        {/* Header bar */}
-        <View className="flex-row items-center justify-between px-6 py-4">
-          <TouchableOpacity onPress={openSidebar}>
-            <Ionicons name="menu-outline" size={30} color={isDark ? '#fff' : '#9f1239'} />
-          </TouchableOpacity>
-          <View className="flex-row items-center gap-1.5">
+        {/* Header */}
+        <View style={styles.header}>
+          <TouchableOpacity onPress={openSidebar} hitSlop={8}>
             <Ionicons
-              name="infinite"
-              size={28}
-              color={isDark ? '#fda4af' : '#be123c'}
-              style={{ transform: [{ rotate: '-15deg' }] }}
+              name="menu-outline"
+              size={30}
+              color={isDark ? '#FFFFFF' : '#9F1239'}
             />
-            <Text className="text-red-700 dark:text-rose-400 font-black text-xl tracking-tight">
-              SoulShuffle
-            </Text>
-          </View>
+          </TouchableOpacity>
+          <Text style={styles.brand}>SoulShuffle</Text>
           <TouchableOpacity onPress={() => router.push('/profile')}>
             <Image
-              source={{ uri: userAvatar || ANIMATED_AVATARS[0].url }}
-              className="w-10 h-10 rounded-full border border-rose-200 dark:border-rose-950/30"
+              source={resolveAvatarSource(userAvatar)}
+              style={styles.avatar}
             />
           </TouchableOpacity>
         </View>
 
-        {/* Title area */}
-        <View className="px-6 mt-4">
-          <View className="flex-row items-center justify-between flex-wrap gap-2">
-            <Text className="text-[26px] font-black text-slate-900 dark:text-white tracking-tight">
-              Card Store 🛒
-            </Text>
-            <View className="flex-row items-center bg-emerald-500/10 border border-emerald-500/30 px-2.5 py-1 rounded-full self-center">
-              <Ionicons name="logo-google-playstore" size={13} color="#01875f" style={{ marginRight: 4 }} />
-              <Text className="text-[#01875f] dark:text-emerald-400 text-[10px] font-black uppercase tracking-wider">
-                Google Play Billing
-              </Text>
-            </View>
-          </View>
-          <Text className="text-slate-500 dark:text-slate-400 font-semibold text-xs mt-1.5">
-            Unlock premium themed cards to play together.
+        {/* Title */}
+        <View style={styles.titleBlock}>
+          <Text style={[styles.title, { color: titleColor }]}>Card Store</Text>
+          <Text style={[styles.subtitle, { color: subtitleColor }]}>
+            Ran out of cards? Top up your deck anytime.
           </Text>
         </View>
 
-        {!loading && !roomStatus.is30Days && (
-          <View
-            style={{
-              marginHorizontal: 24,
-              marginTop: 14,
-              backgroundColor: isDark ? 'rgba(225,29,72,0.12)' : '#fff1f2',
-              borderRadius: 16,
-              padding: 14,
-              borderWidth: 1,
-              borderColor: isDark ? 'rgba(225,29,72,0.25)' : '#fecdd3',
-            }}
+        {/* Pending purchase recovery */}
+        {!!pending && !loading && (
+          <TouchableOpacity
+            activeOpacity={0.85}
+            onPress={handleRestorePending}
+            style={styles.pendingBanner}
           >
-            <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 6 }}>
-              <Ionicons
-                name={roomStatus.expiryType === '7_DAYS' ? "lock-closed" : "alert-circle"}
-                size={18}
-                color="#e11d48"
-                style={{ marginRight: 6 }}
-              />
-              <Text style={{ color: isDark ? '#fda4af' : '#9f1239', fontWeight: '800', fontSize: 13 }}>
-                {roomStatus.expiryType === '7_DAYS'
-                  ? 'Card Bundles Exclusive to 30-Day Rooms 👑'
-                  : roomStatus.isWaiting
-                  ? 'Partner Must Join First'
-                  : 'Active 30-Day Room Required'}
+            <View style={styles.pendingIcon}>
+              <Ionicons name="refresh" size={18} color="#F5B942" />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.pendingTitle, { color: titleColor }]}>
+                Finish your last pack
+              </Text>
+              <Text style={[styles.pendingText, { color: subtitleColor }]}>
+                If your payment went through, restore your 3 cards. You won&apos;t
+                be charged again.
               </Text>
             </View>
-            <Text style={{ color: isDark ? '#f43f5e' : '#be123c', fontSize: 11.5, lineHeight: 17, fontWeight: '500' }}>
-              {roomStatus.expiryType === '7_DAYS'
-                ? 'You are currently in a 7-Day Free Room. Card bundles can only be purchased and unlocked in active 30-Day VIP Rooms. Upgrade to 30 Days to buy and play custom packs!'
-                : roomStatus.isWaiting
-                ? 'Your 30-Day room is waiting for your partner to join. Connect with your partner before purchasing card bundles.'
-                : 'You need an active 30-Day room with your partner before purchasing card bundles so they can be unlocked in your shared game.'}
-            </Text>
-            <TouchableOpacity
-              onPress={() => router.push('/')}
-              activeOpacity={0.85}
-              style={{
-                marginTop: 10,
-                alignSelf: 'flex-start',
-                backgroundColor: '#e11d48',
-                paddingHorizontal: 14,
-                paddingVertical: 7,
-                borderRadius: 10,
-                flexDirection: 'row',
-                alignItems: 'center',
-              }}
-            >
-              <Text style={{ color: '#ffffff', fontSize: 11.5, fontWeight: '700', marginRight: 4 }}>
-                {roomStatus.expiryType === '7_DAYS' ? 'Upgrade to 30-Day Room' : 'Go to Home'}
+            <Text style={styles.pendingAction}>Restore</Text>
+          </TouchableOpacity>
+        )}
+
+        {/* Free-game banner */}
+        {!loading && !is30Days && (
+          <View style={styles.freeBanner}>
+            <View style={styles.freeIcon}>
+              <Ionicons name="lock-closed" size={17} color="#FF6BA6" />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.freeTitle, { color: titleColor }]}>
+                Packs unlock on your 30-day journey
               </Text>
-              <Ionicons name="arrow-forward" size={13} color="#ffffff" />
+              <Text style={[styles.freeText, { color: subtitleColor }]}>
+                Top up your deck anytime once it starts.
+              </Text>
+            </View>
+            <TouchableOpacity
+              activeOpacity={0.85}
+              onPress={() => setShowPlans(true)}
+              style={styles.freeAction}
+            >
+              <Text style={styles.freeActionText}>See journey</Text>
             </TouchableOpacity>
           </View>
         )}
 
         {loading ? (
-          <View className="py-20 justify-center items-center">
-            <ActivityIndicator size="large" color="#af2c3b" />
-            <Text className="text-slate-400 dark:text-slate-400 font-semibold text-xs mt-3">
-              Loading store details...
-            </Text>
+          <View style={styles.skeletonWrap}>
+            <Animated.View
+              style={[
+                styles.skeletonCard,
+                {
+                  width: cardWidth,
+                  height: cardHeight,
+                  opacity: skeletonAnim,
+                },
+              ]}
+            />
+            <View style={styles.skeletonTiles}>
+              {[0, 1, 2, 3].map((item) => (
+                <Animated.View
+                  key={item}
+                  style={[styles.skeletonTile, { opacity: skeletonAnim }]}
+                />
+              ))}
+            </View>
           </View>
         ) : (
-          renderBundles()
+          <>
+            {/* Carousel */}
+            <FlatList
+              ref={carouselRef}
+              data={CARD_PACKS}
+              keyExtractor={(item) => item.id}
+              renderItem={renderPackCard}
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              snapToInterval={snap}
+              decelerationRate="fast"
+              disableIntervalMomentum
+              contentContainerStyle={{
+                paddingLeft: sidePad,
+                paddingRight: sidePad,
+                paddingTop: 18,
+              }}
+              getItemLayout={(_, itemIndex) => ({
+                length: snap,
+                offset: snap * itemIndex,
+                index: itemIndex,
+              })}
+              onMomentumScrollEnd={(event) => {
+                const nextIndex = Math.round(
+                  event.nativeEvent.contentOffset.x / snap
+                );
+                const clamped = Math.max(
+                  0,
+                  Math.min(CARD_PACKS.length - 1, nextIndex)
+                );
+                setIndex(clamped);
+                tilesRef.current?.scrollTo({
+                  x: Math.max(0, clamped * (TILE_W + TILE_GAP) - 40),
+                  animated: true,
+                });
+              }}
+            />
+
+            {/* Dots */}
+            <View style={styles.dots}>
+              {CARD_PACKS.map((pack, itemIndex) => (
+                <View
+                  key={pack.id}
+                  style={{
+                    height: 6,
+                    width: itemIndex === index ? 18 : 6,
+                    borderRadius: 3,
+                    marginHorizontal: 3,
+                    backgroundColor:
+                      itemIndex === index ? PINK : dotInactive,
+                  }}
+                />
+              ))}
+            </View>
+
+            {/* All packs */}
+            <Text style={[styles.allPacks, { color: sectionColor }]}>
+              All packs
+            </Text>
+            <ScrollView
+              ref={tilesRef}
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 4 }}
+            >
+              {CARD_PACKS.map((pack, itemIndex) => renderTile(pack, itemIndex))}
+            </ScrollView>
+          </>
         )}
       </ScrollView>
 
-      {/* Google Play IAP Checkout Modal */}
+      {/* Toast */}
+      {!!toast && (
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            styles.toastWrap,
+            {
+              top: insets.top + 10,
+              opacity: toastAnim,
+              transform: [
+                {
+                  translateY: toastAnim.interpolate({
+                    inputRange: [0, 1],
+                    outputRange: [-18, 0],
+                  }),
+                },
+              ],
+            },
+          ]}
+        >
+          <View style={styles.toastBox}>
+            <Ionicons name="checkmark-circle" size={19} color="#34D399" />
+            <Text style={styles.toastText}>{toast}</Text>
+          </View>
+        </Animated.View>
+      )}
+
+      {/* Confirm sheet */}
       <Modal
-        visible={checkoutVisible}
-        transparent={true}
+        visible={sheetOpen}
+        transparent
         animationType="slide"
-        onRequestClose={() => {
-          if (!buying) {
-            setCheckoutVisible(false);
-            setPaymentStep('details');
-          }
-        }}
+        onRequestClose={closeSheet}
       >
-        <View className="flex-1 bg-black/70 justify-end">
+        <View style={styles.sheetBackdrop}>
+          <TouchableOpacity
+            style={{ flex: 1 }}
+            activeOpacity={1}
+            onPress={closeSheet}
+          />
+
           <View
-            className={`bg-white dark:bg-[#18080b] rounded-t-[40px] px-6 ${
-              purchaseSuccess ? 'pt-4 pb-6' : 'pt-5 pb-6'
-            } shadow-2xl`}
-            style={{ maxHeight: '95%' }}
+            style={[
+              styles.sheet,
+              { paddingBottom: Math.max(22, insets.bottom + 14) },
+            ]}
           >
-            {purchaseSuccess ? (
-              /* ✨ Interactive Card Swipe Reveal Modal with Exact dares.tsx Swipe Physics */
-              <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 16 }}>
-                <PurchasedCardsSwipeReveal
-                  cards={
-                    unlockedCards.length > 0
-                      ? unlockedCards
-                      : (bundlePreviewCards.length > 0 ? bundlePreviewCards : resolveBundleCards(selectedBundle, masterCards, selectedPlan?.card_count || 10))
-                  }
-                  bundleName={selectedBundle?.name || 'Dare Card Pack'}
-                  orderId={lastOrderId}
-                  isDark={isDark}
-                  onPlayNow={() => {
-                    setCheckoutVisible(false);
-                    setPaymentStep('details');
-                    const targetId =
-                      selectedBundle?.id.startsWith('dummy') || selectedBundle?.id.startsWith('mock')
-                        ? 'e6b13560-04f3-45b7-988b-1900e12369d0'
-                        : selectedBundle?.id;
-                    router.push({
-                      pathname: '/dares',
-                      params: { selectedCategory: `PACK_${targetId}` },
-                    });
-                  }}
-                  onClose={() => {
-                    setCheckoutVisible(false);
-                    setPaymentStep('details');
-                  }}
-                />
-              </ScrollView>
-            ) : paymentStep === 'processing' ? (
-              /* Processing view */
-              <View className="items-center py-12 justify-center">
-                <ActivityIndicator size="large" color="#01875f" style={{ marginBottom: 20 }} />
-                <View className="flex-row items-center gap-2 mb-2">
-                  <Ionicons name="logo-google-playstore" size={20} color="#01875f" />
-                  <Text className="text-[17px] font-black text-slate-900 dark:text-white tracking-tight">
-                    Google Play Billing
-                  </Text>
-                </View>
-                <Text className="text-slate-400 dark:text-slate-500 text-xs font-semibold text-center leading-5 max-w-[85%]">
-                  {processingStatus}
-                </Text>
-              </View>
-            ) : paymentStep === 'google_pay_window' ? (
-              /* ACTUAL GOOGLE PLAY PAYMENT WINDOW / SHEET */
-              <View>
-                {/* Google Pay Window Header */}
-                <View className="bg-[#1e293b] dark:bg-[#13141f] -mx-6 -mt-7 px-6 py-4 rounded-t-[40px] flex-row items-center justify-between mb-5 border-b border-white/5">
-                  <View className="flex-row items-center gap-2.5">
-                    <View className="w-8 h-8 rounded-lg bg-emerald-500/10 border border-emerald-500/20 items-center justify-center">
-                      <Ionicons name="logo-google-playstore" size={20} color="#01875f" />
-                    </View>
-                    <View>
-                      <Text className="text-white font-black text-base tracking-tight">
-                        Google Play
-                      </Text>
-                      <Text className="text-slate-400 text-[10px] font-semibold">
-                        1-Tap In-App Purchase
-                      </Text>
-                    </View>
+            <View style={styles.sheetHandle} />
+
+            {!!sheetPack && (
+              <>
+                <View style={styles.sheetHeader}>
+                  <View style={styles.sheetThumb}>
+                    <Image
+                      source={
+                        typeof sheetPack.image === 'number'
+                          ? sheetPack.image
+                          : { uri: sheetPack.image }
+                      }
+                      style={StyleSheet.absoluteFill}
+                      resizeMode="cover"
+                    />
                   </View>
-                  <TouchableOpacity
-                    onPress={() => setPaymentStep('details')}
-                    hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-                    className="w-7 h-7 rounded-full bg-white/10 items-center justify-center"
-                  >
-                    <Ionicons name="close" size={18} color="white" />
-                  </TouchableOpacity>
-                </View>
-
-                {/* Order Summary Box */}
-                <View className="bg-slate-50 dark:bg-[#271318]/50 border border-slate-200/80 dark:border-rose-950/20 rounded-2xl p-4 mb-4">
-                  <Text className="text-[10px] font-black uppercase text-slate-400 dark:text-slate-500 tracking-wider mb-2">
-                    Order Summary
-                  </Text>
-                  <View className="flex-row justify-between items-center mb-1.5">
-                    <Text className="text-sm font-extrabold text-slate-800 dark:text-white flex-1 mr-2" numberOfLines={1}>
-                      {selectedBundle?.name}
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.sheetTag}>{sheetPack.tag}</Text>
+                    <Text style={styles.sheetName}>{sheetPack.name}</Text>
+                    <Text style={styles.sheetDesc}>
+                      {sheetPack.description}
                     </Text>
-                    <Text className="text-sm font-black text-slate-900 dark:text-white">
-                      ₹{selectedPlan?.price}.00
-                    </Text>
-                  </View>
-                  <View className="flex-row justify-between items-center text-xs">
-                    <Text className="text-slate-400 dark:text-slate-500 text-xs font-semibold">
-                      Pack Size: {selectedPlan?.card_count} Cards
-                    </Text>
-                    <Text className="text-emerald-600 dark:text-emerald-400 text-xs font-bold">
-                      Delivery: Instant
-                    </Text>
-                  </View>
-                </View>
-
-                {/* Payment Method Selector (Google Play Balance & Cards) */}
-                <View className="bg-slate-50 dark:bg-[#271318]/30 border border-slate-200/80 dark:border-rose-950/20 rounded-2xl p-4 mb-5">
-                  <Text className="text-[10px] font-black uppercase text-slate-400 dark:text-slate-500 tracking-wider mb-2.5">
-                    Payment Method
-                  </Text>
-                  <View className="flex-row items-center justify-between">
-                    <View className="flex-row items-center gap-3">
-                      <View className="w-6 h-6 rounded-full bg-emerald-500/10 items-center justify-center border border-emerald-500/20">
-                        <Ionicons name="logo-google-playstore" size={14} color="#01875f" />
-                      </View>
-                      <View>
-                        <Text className="text-xs font-black text-slate-900 dark:text-white">
-                          Google Play Balance & Linked Methods
-                        </Text>
-                        <Text className="text-[10px] text-slate-400 dark:text-slate-500 font-medium">
-                          UPI, Credit/Debit Cards, Netbanking
-                        </Text>
-                      </View>
-                    </View>
-                    <Ionicons name="checkmark-circle" size={18} color="#01875f" />
-                  </View>
-                </View>
-
-                {/* Google Play Terms Notice */}
-                <Text className="text-[11px] text-slate-400 dark:text-slate-500 text-center leading-4 mb-5">
-                  By tapping Pay Now, you agree to Google Play's Terms of Service and authorize the charge of ₹{selectedPlan?.price}.00.
-                </Text>
-
-                {/* Pay Now Button */}
-                <TouchableOpacity
-                  activeOpacity={0.88}
-                  className="bg-[#01875f] rounded-2xl py-4 flex-row items-center justify-center shadow-lg active:scale-[0.99]"
-                  style={{
-                    borderWidth: 1,
-                    borderColor: '#017351',
-                  }}
-                  onPress={executeGooglePayment}
-                  disabled={buying}
-                >
-                  <Ionicons name="lock-closed" size={18} color="#ffffff" style={{ marginRight: 8 }} />
-                  <Text className="text-white font-black text-[16px] tracking-tight">
-                    Pay with 1-Tap • ₹{selectedPlan?.price}.00
-                  </Text>
-                </TouchableOpacity>
-
-                {/* Cancel Button */}
-                <TouchableOpacity
-                  className="w-full py-3 items-center mt-2"
-                  onPress={() => setPaymentStep('details')}
-                >
-                  <Text className="text-slate-400 dark:text-slate-500 font-bold text-xs">
-                    Cancel and return
-                  </Text>
-                </TouchableOpacity>
-              </View>
-            ) : (
-              /* Google Play Purchase Details Overview with Exact Dares Page Swiping Carousel */
-              <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 16 }}>
-                {/* Modal Header */}
-                <View className="flex-row items-center justify-between mb-3">
-                  <View className="flex-row items-center gap-2 flex-1 mr-2">
-                    <Ionicons name="logo-google-playstore" size={22} color="#01875f" />
-                    <Text className="text-lg font-black text-slate-900 dark:text-white tracking-tight flex-1" numberOfLines={1}>
-                      Google Play In-App Purchase
+                    <Text style={styles.sheetPrice}>
+                      {sheetPack.cardCount} cards · ₹{sheetPack.price}
                     </Text>
                   </View>
                   <TouchableOpacity
-                    onPress={() => {
-                      setCheckoutVisible(false);
-                      setPaymentStep('details');
-                    }}
-                    hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                    onPress={closeSheet}
+                    hitSlop={10}
+                    style={styles.sheetClose}
+                    disabled={busy}
                   >
-                    <Ionicons name="close-circle" size={26} color={isDark ? "#ffffff" : "#94a3b8"} />
+                    <Ionicons name="close" size={18} color="#FFFFFF" />
                   </TouchableOpacity>
                 </View>
 
-                {/* Bundle Header & Price */}
-                <View className="flex-row items-center justify-between mb-2 px-1">
-                  <View className="flex-1 mr-2">
-                    <Text className="text-lg font-black text-slate-900 dark:text-white" numberOfLines={1}>
-                      {selectedBundle?.name}
-                    </Text>
-                    <Text className="text-slate-400 dark:text-slate-500 font-bold text-[11px] uppercase tracking-wider">
-                      {selectedPlan?.card_count} Curated Dare Cards Included
-                    </Text>
-                  </View>
-                  <Text className="text-2xl font-black text-[#FF296D] dark:text-rose-400">
-                    ₹{selectedPlan?.price}
-                  </Text>
-                </View>
-
-                {/* 🎴 Exact Dares Page Swiping Card Stack Carousel */}
-                <View className="mb-2">
-                  <BundleCardsSwipeCarousel
-                    cards={
-                      bundlePreviewCards.length > 0
-                        ? bundlePreviewCards
-                        : resolveBundleCards(selectedBundle, masterCards, selectedPlan?.card_count || 10)
-                    }
-                    isDark={isDark}
+                <View style={styles.sheetNote}>
+                  <Ionicons
+                    name="albums-outline"
+                    size={16}
+                    color="#FF8AB5"
                   />
+                  <Text style={styles.sheetNoteText}>
+                    Cards go into your deck. Your partner won&apos;t see which
+                    ones until you send them.
+                  </Text>
                 </View>
 
-                {/* Plan Pack Toggles (if multiple plans) */}
-                {selectedBundle?.bundle_plans && selectedBundle.bundle_plans.length > 1 && (
-                   <View className="mb-4">
-                     <Text className="text-slate-400 dark:text-slate-500 text-[10px] font-extrabold uppercase tracking-widest mb-2.5">
-                       Choose Card Pack
-                     </Text>
-                     <View className="flex-row gap-2.5">
-                       {selectedBundle.bundle_plans.map((plan) => {
-                         const isSelected = selectedPlan?.id === plan.id;
-                         return (
-                           <TouchableOpacity
-                             key={plan.id}
-                             className={`flex-1 flex-row items-center border rounded-2xl px-4 py-3 active:opacity-85 ${
-                               isSelected
-                                 ? 'bg-emerald-500/10 border-[#01875f]'
-                                 : 'bg-slate-50 dark:bg-[#271318]/30 border-slate-100 dark:border-rose-950/20'
-                             }`}
-                             onPress={() => setSelectedPlan(plan)}
-                           >
-                             <View className={`mr-2 w-4 h-4 rounded-full items-center justify-center ${
-                               isSelected ? 'bg-[#01875f]' : 'bg-slate-300 dark:bg-[#4A232A]'
-                             }`}>
-                               <Ionicons name="checkmark" size={10} color="white" />
-                             </View>
-                             <View>
-                               <Text className="text-slate-900 dark:text-white font-bold text-[11px]">
-                                 {plan.card_count} Cards
-                               </Text>
-                               <Text className="text-[#01875f] dark:text-emerald-400 font-extrabold text-[10px] mt-0.5">
-                                 ₹{plan.price}
-                               </Text>
-                             </View>
-                           </TouchableOpacity>
-                         );
-                       })}
-                     </View>
-                   </View>
+                {payState === 'processing' ? (
+                  <View style={styles.processingBox}>
+                    <ActivityIndicator size="large" color={PINK} />
+                    <Text style={styles.processingTitle}>
+                      Payment is processing…
+                    </Text>
+                    <Text style={styles.processingText}>
+                      We&apos;ll add your cards as soon as the store confirms.
+                      You won&apos;t be charged twice.
+                    </Text>
+                  </View>
+                ) : payState === 'failed' ? (
+                  <View>
+                    <View style={styles.failedBox}>
+                      <Ionicons
+                        name="alert-circle"
+                        size={18}
+                        color="#FF8A8A"
+                      />
+                      <Text style={styles.failedText}>
+                        {payError ||
+                          "Your payment didn't go through. Try again."}
+                      </Text>
+                    </View>
+                    <TouchableOpacity
+                      activeOpacity={0.88}
+                      onPress={handlePay}
+                      style={styles.payButton}
+                    >
+                      <Text style={styles.payButtonText}>
+                        Try again · ₹{sheetPack.price}
+                      </Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      activeOpacity={0.7}
+                      onPress={closeSheet}
+                      style={styles.notNow}
+                    >
+                      <Text style={styles.notNowText}>Not now</Text>
+                    </TouchableOpacity>
+                  </View>
+                ) : payState === 'unallocated' ? (
+                  <View>
+                    <View style={styles.unallocatedBox}>
+                      <Ionicons
+                        name="cloud-upload-outline"
+                        size={18}
+                        color="#F5B942"
+                      />
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.unallocatedTitle}>
+                          Payment received
+                        </Text>
+                        <Text style={styles.unallocatedText}>
+                          {payError ||
+                            'Your 3 cards are saved on this phone. Syncing them to your deck didn\u2019t finish — no need to pay again.'}
+                        </Text>
+                        {!!lastAttempt?.orderId && (
+                          <Text style={styles.orderIdText}>
+                            Order: {lastAttempt.orderId}
+                          </Text>
+                        )}
+                        <Text style={styles.orderIdText}>
+                          Keep this order ID — if your cards still don&apos;t
+                          arrive, contact support for a refund.
+                        </Text>
+                      </View>
+                    </View>
+                    <TouchableOpacity
+                      activeOpacity={0.88}
+                      onPress={handleRestoreAttempt}
+                      style={styles.payButton}
+                    >
+                      <Text style={styles.payButtonText}>Restore my cards</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      activeOpacity={0.7}
+                      onPress={closeSheet}
+                      style={styles.notNow}
+                    >
+                      <Text style={styles.notNowText}>Close</Text>
+                    </TouchableOpacity>
+                  </View>
+                ) : (
+                  <View>
+                    <TouchableOpacity
+                      activeOpacity={0.88}
+                      onPress={handlePay}
+                      disabled={busy}
+                      style={styles.payButton}
+                    >
+                      <Text style={styles.payButtonText}>
+                        Pay ₹{sheetPack.price}
+                      </Text>
+                    </TouchableOpacity>
+
+                    <View style={styles.trustRow}>
+                      <Ionicons
+                        name="lock-closed"
+                        size={11}
+                        color="#34D399"
+                      />
+                      <Text style={styles.trustText}>
+                        UPI &amp; cards · Secure payment
+                      </Text>
+                    </View>
+
+                    <TouchableOpacity
+                      activeOpacity={0.7}
+                      onPress={closeSheet}
+                      style={styles.notNow}
+                    >
+                      <Text style={styles.notNowText}>Not now</Text>
+                    </TouchableOpacity>
+                  </View>
                 )}
-
-                {/* Google Play Trust & Policy Card */}
-                <View className="bg-slate-50 dark:bg-[#271318]/30 border border-slate-100 dark:border-rose-950/20 rounded-2xl p-4 mb-5">
-                  <View className="flex-row items-center gap-2 mb-1.5">
-                    <Ionicons name="shield-checkmark" size={16} color="#01875f" />
-                    <Text className="text-xs font-black text-slate-800 dark:text-white">
-                      Official Google Play In-App Purchase
-                    </Text>
-                  </View>
-                  <Text className="text-slate-500 dark:text-slate-400 text-[11px] font-medium leading-4">
-                    Billed directly through your Google Account with 1-Tap. Safe and protected by Google Play Protect with instant activation.
-                  </Text>
-                  <View className="flex-row items-center gap-1.5 mt-2.5 pt-2 border-t border-slate-200/50 dark:border-rose-950/10">
-                    <Ionicons name="sparkles" size={12} color="#10b981" />
-                    <Text className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400">
-                      Fair 80/20 card distribution guarantees instant fresh cards.
-                    </Text>
-                  </View>
-                </View>
-
-                {/* Open Google Pay Window Button */}
-                <TouchableOpacity
-                  activeOpacity={0.88}
-                  className="bg-[#01875f] rounded-2xl py-4 flex-row items-center justify-center shadow-lg active:scale-[0.99]"
-                  style={{
-                    borderWidth: 1,
-                    borderColor: '#017351',
-                  }}
-                  onPress={() => setPaymentStep('google_pay_window')}
-                  disabled={buying}
-                >
-                  <Ionicons name="logo-google-playstore" size={20} color="#ffffff" style={{ marginRight: 8 }} />
-                  <Text className="text-white font-black text-[16px] tracking-tight">
-                    Buy with 1-Tap • ₹{selectedPlan?.price}
-                  </Text>
-                </TouchableOpacity>
-
-                {/* Security Footer Note */}
-                <Text className="text-center text-slate-400 dark:text-slate-500 text-[10px] font-semibold mt-3">
-                  Secured by Google Play Billing & RevenueCat
-                </Text>
-              </ScrollView>
+              </>
             )}
           </View>
         </View>
       </Modal>
 
-      <CustomAlertModal config={customAlert} onClose={() => setCustomAlert(prev => ({ ...prev, visible: false }))} />
+      <FreePlanEndModal
+        visible={showPlans}
+        onClose={() => setShowPlans(false)}
+        reason="manual"
+      />
     </View>
   );
 }
+
+const styles = StyleSheet.create({
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 22,
+    paddingTop: 10,
+    paddingBottom: 8,
+  },
+  brand: {
+    color: '#FF2E7E',
+    fontSize: 21,
+    fontWeight: '900',
+    letterSpacing: -0.6,
+  },
+  avatar: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: 'rgba(255,46,126,0.35)',
+  },
+  titleBlock: {
+    paddingHorizontal: 22,
+    marginTop: 10,
+  },
+  title: {
+    fontSize: 30,
+    fontWeight: '900',
+    letterSpacing: -0.8,
+  },
+  subtitle: {
+    fontSize: 13,
+    fontWeight: '600',
+    marginTop: 4,
+  },
+  pendingBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 11,
+    marginHorizontal: 20,
+    marginTop: 14,
+    padding: 13,
+    borderRadius: 18,
+    backgroundColor: 'rgba(245,185,66,0.10)',
+    borderWidth: 1,
+    borderColor: 'rgba(245,185,66,0.30)',
+  },
+  pendingIcon: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(245,185,66,0.14)',
+  },
+  pendingTitle: {
+    color: '#FFFFFF',
+    fontSize: 12.5,
+    fontWeight: '800',
+  },
+  pendingText: {
+    color: 'rgba(255,255,255,0.62)',
+    fontSize: 10.5,
+    lineHeight: 14,
+    marginTop: 2,
+  },
+  pendingAction: {
+    color: '#F5B942',
+    fontSize: 11.5,
+    fontWeight: '800',
+  },
+  freeBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 11,
+    marginHorizontal: 20,
+    marginTop: 14,
+    padding: 14,
+    borderRadius: 20,
+    backgroundColor: 'rgba(255,46,126,0.12)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,46,126,0.30)',
+  },
+  freeIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255,46,126,0.16)',
+  },
+  freeTitle: {
+    color: '#FFFFFF',
+    fontSize: 12.5,
+    fontWeight: '800',
+  },
+  freeText: {
+    color: 'rgba(255,255,255,0.62)',
+    fontSize: 10.5,
+    lineHeight: 14,
+    marginTop: 2,
+  },
+  freeAction: {
+    backgroundColor: PINK,
+    paddingHorizontal: 13,
+    paddingVertical: 8,
+    borderRadius: 999,
+  },
+  freeActionText: {
+    color: '#FFFFFF',
+    fontSize: 11.5,
+    fontWeight: '800',
+  },
+  packCardWrap: {
+    marginBottom: 4,
+  },
+  packCard: {
+    flex: 1,
+    borderRadius: 26,
+    overflow: 'hidden',
+    borderWidth: 1.4,
+    backgroundColor: '#1A0911',
+  },
+  tagPill: {
+    position: 'absolute',
+    top: 14,
+    left: 14,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: 'rgba(0,0,0,0.55)',
+  },
+  tagText: {
+    color: '#FFFFFF',
+    fontSize: 8.5,
+    fontWeight: '900',
+    letterSpacing: 1.1,
+  },
+  packCardContent: {
+    position: 'absolute',
+    left: 16,
+    right: 16,
+    bottom: 16,
+  },
+  packName: {
+    color: '#FFFFFF',
+    fontSize: 23,
+    fontWeight: '900',
+    letterSpacing: -0.5,
+  },
+  packDescription: {
+    color: 'rgba(255,255,255,0.80)',
+    fontSize: 12,
+    lineHeight: 17,
+    fontWeight: '600',
+    marginTop: 6,
+  },
+  packFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 14,
+  },
+  packPrice: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '800',
+    flex: 1,
+    marginRight: 10,
+  },
+  packArrow: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dots: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 16,
+  },
+  allPacks: {
+    fontSize: 17,
+    fontWeight: '900',
+    letterSpacing: -0.3,
+    marginTop: 22,
+    marginBottom: 12,
+    paddingHorizontal: 22,
+  },
+  tileWrap: {
+    width: TILE_W,
+    marginRight: TILE_GAP,
+    alignItems: 'center',
+  },
+  tileImageWrap: {
+    width: TILE_W,
+    height: 128,
+    borderRadius: 16,
+    overflow: 'hidden',
+    backgroundColor: '#1A0911',
+  },
+  tileName: {
+    fontSize: 9.5,
+    lineHeight: 12,
+    fontWeight: '700',
+    textAlign: 'center',
+    marginTop: 7,
+    paddingHorizontal: 2,
+  },
+  skeletonWrap: {
+    alignItems: 'center',
+    paddingTop: 22,
+  },
+  skeletonCard: {
+    borderRadius: 26,
+    backgroundColor: 'rgba(255,255,255,0.07)',
+  },
+  skeletonTiles: {
+    flexDirection: 'row',
+    gap: TILE_GAP,
+    marginTop: 36,
+  },
+  skeletonTile: {
+    width: TILE_W,
+    height: 128,
+    borderRadius: 16,
+    backgroundColor: 'rgba(255,255,255,0.07)',
+  },
+  toastWrap: {
+    position: 'absolute',
+    left: 20,
+    right: 20,
+    zIndex: 50,
+  },
+  toastBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 9,
+    paddingVertical: 12,
+    paddingHorizontal: 15,
+    borderRadius: 16,
+    backgroundColor: '#0E3B2E',
+    borderWidth: 1,
+    borderColor: 'rgba(52,211,153,0.35)',
+  },
+  toastText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '700',
+    flex: 1,
+  },
+  sheetBackdrop: {
+    flex: 1,
+    justifyContent: 'flex-end',
+    backgroundColor: 'rgba(4,1,3,0.72)',
+  },
+  sheet: {
+    backgroundColor: '#170A10',
+    borderTopLeftRadius: 32,
+    borderTopRightRadius: 32,
+    paddingHorizontal: 20,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderColor: 'rgba(255,46,126,0.22)',
+  },
+  sheetHandle: {
+    width: 44,
+    height: 5,
+    borderRadius: 3,
+    backgroundColor: 'rgba(255,255,255,0.16)',
+    alignSelf: 'center',
+    marginBottom: 16,
+  },
+  sheetHeader: {
+    flexDirection: 'row',
+    gap: 12,
+    alignItems: 'flex-start',
+  },
+  sheetThumb: {
+    width: 64,
+    height: 64,
+    borderRadius: 16,
+    overflow: 'hidden',
+    backgroundColor: '#240D16',
+  },
+  sheetTag: {
+    color: '#FF8AB5',
+    fontSize: 9,
+    fontWeight: '900',
+    letterSpacing: 1.1,
+  },
+  sheetName: {
+    color: '#FFFFFF',
+    fontSize: 20,
+    fontWeight: '900',
+    letterSpacing: -0.4,
+    marginTop: 2,
+  },
+  sheetDesc: {
+    color: 'rgba(255,255,255,0.62)',
+    fontSize: 11,
+    lineHeight: 15,
+    fontWeight: '500',
+    marginTop: 3,
+  },
+  sheetPrice: {
+    color: '#FFFFFF',
+    fontSize: 12.5,
+    fontWeight: '800',
+    marginTop: 7,
+  },
+  sheetClose: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255,255,255,0.08)',
+  },
+  sheetNote: {
+    flexDirection: 'row',
+    gap: 9,
+    alignItems: 'flex-start',
+    backgroundColor: 'rgba(255,255,255,0.05)',
+    borderRadius: 16,
+    padding: 12,
+    marginTop: 16,
+    marginBottom: 16,
+  },
+  sheetNoteText: {
+    color: 'rgba(255,255,255,0.65)',
+    fontSize: 11,
+    lineHeight: 15.5,
+    fontWeight: '500',
+    flex: 1,
+  },
+  payButton: {
+    backgroundColor: PINK,
+    borderRadius: 999,
+    paddingVertical: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: PINK,
+    shadowOffset: { width: 0, height: 5 },
+    shadowOpacity: 0.35,
+    shadowRadius: 10,
+    elevation: 6,
+  },
+  payButtonText: {
+    color: '#FFFFFF',
+    fontSize: 15.5,
+    fontWeight: '900',
+  },
+  trustRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    marginTop: 11,
+  },
+  trustText: {
+    color: 'rgba(255,255,255,0.45)',
+    fontSize: 10.5,
+    fontWeight: '600',
+  },
+  notNow: {
+    alignItems: 'center',
+    paddingVertical: 12,
+  },
+  notNowText: {
+    color: 'rgba(255,255,255,0.55)',
+    fontSize: 12.5,
+    fontWeight: '700',
+  },
+  processingBox: {
+    alignItems: 'center',
+    paddingVertical: 22,
+  },
+  processingTitle: {
+    color: '#FFFFFF',
+    fontSize: 15,
+    fontWeight: '800',
+    marginTop: 14,
+  },
+  processingText: {
+    color: 'rgba(255,255,255,0.55)',
+    fontSize: 11,
+    lineHeight: 16,
+    textAlign: 'center',
+    marginTop: 6,
+    maxWidth: '86%',
+  },
+  failedBox: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 9,
+    backgroundColor: 'rgba(225,29,72,0.12)',
+    borderWidth: 1,
+    borderColor: 'rgba(225,29,72,0.28)',
+    borderRadius: 16,
+    padding: 12,
+    marginBottom: 14,
+  },
+  failedText: {
+    color: '#FFB4B4',
+    fontSize: 11.5,
+    lineHeight: 16,
+    fontWeight: '600',
+    flex: 1,
+  },
+  unallocatedBox: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 9,
+    backgroundColor: 'rgba(245,185,66,0.10)',
+    borderWidth: 1,
+    borderColor: 'rgba(245,185,66,0.30)',
+    borderRadius: 16,
+    padding: 12,
+    marginBottom: 14,
+  },
+  unallocatedTitle: {
+    color: '#FFFFFF',
+    fontSize: 12.5,
+    fontWeight: '800',
+  },
+  unallocatedText: {
+    color: 'rgba(255,255,255,0.66)',
+    fontSize: 11,
+    lineHeight: 15.5,
+    fontWeight: '500',
+    marginTop: 3,
+  },
+  orderIdText: {
+    color: 'rgba(255,255,255,0.40)',
+    fontSize: 9.5,
+    fontWeight: '600',
+    marginTop: 6,
+  },
+});
