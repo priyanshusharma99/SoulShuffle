@@ -539,7 +539,7 @@ export default function StoreScreen() {
               width: cardWidth,
               height: cardHeight,
               marginRight: GAP,
-              opacity: locked ? 0.72 : soldOut ? 0.45 : active ? 1 : 0.72,
+              opacity: soldOut ? 0.45 : 1,
               transform: [{ scale: active ? 1 : 0.98 }],
             },
           ]}
