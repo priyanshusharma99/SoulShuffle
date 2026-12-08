@@ -786,6 +786,17 @@ export default function StoreScreen() {
                 offset: snap * itemIndex,
                 index: itemIndex,
               })}
+              scrollEventThrottle={16}
+              onScroll={(event) => {
+                const raw = Math.round(
+                  event.nativeEvent.contentOffset.x / snap
+                );
+                const clamped = Math.max(
+                  0,
+                  Math.min(CARD_PACKS.length - 1, raw)
+                );
+                if (clamped !== index) setIndex(clamped);
+              }}
               onMomentumScrollEnd={(event) => {
                 const nextIndex = Math.round(
                   event.nativeEvent.contentOffset.x / snap
