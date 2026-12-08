@@ -18,6 +18,7 @@ import { router } from 'expo-router';
 import * as Haptics from 'expo-haptics';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import RevenueCatService from '@/services/revenueCatService';
+import { getActiveRoom, leaveRoom, createRoom } from '@/services/roomService';
 import api from '@/services/api';
 
 export type PricingVariantReason =
@@ -209,7 +210,7 @@ export default function FreePlanEndModal({
     }
   };
 
-  const handlePurchase = async () => {
+  const executePurchase = async (oldRoomIdToLeave?: string | null) => {
     triggerHaptic(Haptics.ImpactFeedbackStyle.Medium);
     setIsProcessing(true);
 
@@ -258,6 +259,12 @@ export default function FreePlanEndModal({
         new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString()
       );
 
+      // 3. Close old 7-day room (if any) and create a brand-new 30-day room with a new code
+      if (oldRoomIdToLeave) {
+        await leaveRoom(oldRoomIdToLeave).catch(() => {});
+      }
+      await createRoom('30_DAYS').catch(() => {});
+
       setPurchaseSuccess(true);
       triggerHaptic(Haptics.ImpactFeedbackStyle.Heavy);
 
@@ -275,6 +282,43 @@ export default function FreePlanEndModal({
       }, 1200);
     } catch {
       setIsProcessing(false);
+    }
+  };
+
+  const handlePurchase = async () => {
+    triggerHaptic(Haptics.ImpactFeedbackStyle.Light);
+    try {
+      const currentRoom = await getActiveRoom().catch(() => null);
+      const isRoomAlive =
+        currentRoom &&
+        currentRoom.status !== 'EXPIRED' &&
+        currentRoom.status !== 'COMPLETED' &&
+        (!currentRoom.expires_at || new Date(currentRoom.expires_at).getTime() > Date.now());
+
+      if (isRoomAlive && currentRoom.expiry_type === '30_DAYS') {
+        Alert.alert(
+          '30-Day Journey Already Active',
+          'You already have an active 30-day room. You can start a new 30-day journey after this room ends.',
+          [{ text: 'OK' }]
+        );
+        return;
+      }
+
+      if (isRoomAlive && currentRoom.expiry_type === '7_DAYS') {
+        Alert.alert(
+          'Replace Current 7-Day Room?',
+          'You currently have an active 7-day room. If you buy the 30-day journey, your current room will be closed and a new 30-day room with a new code will be created.',
+          [
+            { text: 'Cancel', style: 'cancel' },
+            { text: 'Proceed', onPress: () => executePurchase(currentRoom.id) },
+          ]
+        );
+        return;
+      }
+
+      await executePurchase(null);
+    } catch {
+      await executePurchase(null);
     }
   };
 

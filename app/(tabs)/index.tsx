@@ -51,6 +51,7 @@ import { useSidebar } from "@/context/SidebarContext";
 import { useNotifications } from "@/context/NotificationContext";
 import { getMyProfile, getMyProfileCached } from "@/services/authService";
 import { useUserAvatar } from "@/hooks/use-user-avatar";
+import { resolveAvatarSource } from "@/constants/avatarImages";
 import { ANIMATED_AVATARS } from "@/constants/avatars";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import api from "@/services/api";
@@ -92,7 +93,7 @@ class ErrorBoundary extends React.Component<
             Reconnecting Your Dashboard
           </Text>
           <Text style={{ color: "rgba(255,255,255,0.7)", textAlign: "center", fontSize: 13, marginBottom: 24, lineHeight: 19 }}>
-            Your connection data and streaks are completely safe. Tap below to refresh your view.
+            Your connection data and cards are completely safe. Tap below to refresh your view.
           </Text>
           <TouchableOpacity
             onPress={() => this.setState({ hasError: false, error: null })}
@@ -1290,9 +1291,9 @@ export default function Dashboard() {
       // Step 1: First Serious Warning for 30-Day VIP Room
       setCustomAlert({
         visible: true,
-        title: "⚠️ Leave 30-Day VIP Room?",
-        message: "Warning: This is a paid 30-Day VIP Room. If you disconnect or leave this room, your 30-Day Room Pass will end immediately and cannot be restored or refunded.\n\nTo start a new 30-day room later, you will have to pay ₹99 again.\n\nAre you sure you want to proceed?",
-        cancelText: "Keep My Room",
+        title: "⚠️ Leave your 30-day journey?",
+        message: "Warning: This is a paid 30-day journey. If you disconnect or leave, your journey will end immediately and cannot be restored or refunded.\n\nTo start a new 30-day journey later, you will have to pay ₹99 again.\n\nAre you sure you want to proceed?",
+        cancelText: "Keep My Journey",
         confirmText: "I Understand, Continue",
         onCancel: () => {},
         onConfirm: () => {
@@ -1374,7 +1375,7 @@ export default function Dashboard() {
       case "7_DAYS":
         return "7 Days (Free)";
       case "30_DAYS":
-        return "30 Days 👑 (VIP ₹99)";
+        return "30-day journey · ₹99";
     }
   };
 
@@ -1797,7 +1798,7 @@ export default function Dashboard() {
             </TouchableOpacity>
             <TouchableOpacity onPress={() => navigateTo("/profile")}>
               <Image
-                source={{ uri: userAvatar || ANIMATED_AVATARS[0].url }}
+                source={resolveAvatarSource(userAvatar)}
                 style={{ width: 34, height: 34, borderRadius: 17, borderWidth: 1.5, borderColor: "#ff2d55" }}
               />
             </TouchableOpacity>
@@ -2027,15 +2028,15 @@ export default function Dashboard() {
                       </View>
                       <View style={{ flex: 1 }}>
                         <Text style={{ fontSize: 13, fontWeight: '800', color: isDark ? '#FFF' : '#111' }}>
-                          Start your 30-day journey
+                          Your free game is done
                         </Text>
                         <Text style={{ fontSize: 11, fontWeight: '500', color: isDark ? '#FFA3BF' : '#be123c', marginTop: 1 }}>
-                          Your free game ended · Continue together
+                          Start your 30-day journey: more cards, more moments.
                         </Text>
                       </View>
                     </View>
                     <View style={{ backgroundColor: '#FF296D', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 10 }}>
-                      <Text style={{ color: '#FFF', fontSize: 11, fontWeight: '800' }}>Continue</Text>
+                      <Text style={{ color: '#FFF', fontSize: 11, fontWeight: '800' }}>See journey</Text>
                     </View>
                   </TouchableOpacity>
                 )}
@@ -2499,18 +2500,18 @@ export default function Dashboard() {
           visible={showPlansModal}
           onClose={() => setShowPlansModal(false)}
           onSuccess={async () => {
-            if (plansModalReason === 'room_30_days' || selectedExpiry === '30_DAYS') {
-              try {
-                setActionLoading(true);
-                const room = await createRoom('30_DAYS');
+            try {
+              setActionLoading(true);
+              const room = await getActiveRoom();
+              if (room) {
                 setActiveRoom(room);
                 setRoomModalVisible(false);
                 setSelectedExpiry('30_DAYS');
-              } catch (err: any) {
-                console.warn('[Dashboard] Auto create 30-day room notice:', err?.message);
-              } finally {
-                setActionLoading(false);
               }
+            } catch (err: any) {
+              console.warn('[Dashboard] Refresh 30-day room notice:', err?.message);
+            } finally {
+              setActionLoading(false);
             }
           }}
           reason={plansModalReason}
