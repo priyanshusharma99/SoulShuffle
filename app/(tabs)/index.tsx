@@ -1415,14 +1415,13 @@ export default function Dashboard() {
   
 
   const roomDuration = activeRoom?.expiry_type === '30_DAYS' ? 30 : 7;
-  const currentDay = Math.min(roomDuration, currentStreak);
-  const actualPercent = Math.min(100, Math.round((currentDay / roomDuration) * 100));
-  const progressPercent = Math.max(2, actualPercent); // so the bar is visible
-
   const is7DayRoom = activeRoom?.expiry_type === '7_DAYS';
   const daysElapsed = activeRoom?.created_at
-    ? (Date.now() - new Date(activeRoom.created_at).getTime()) / (1000 * 60 * 60 * 24)
+    ? Math.max(0, (Date.now() - new Date(activeRoom.created_at).getTime()) / (1000 * 60 * 60 * 24))
     : 0;
+  const currentDay = Math.min(roomDuration, Math.max(1, Math.floor(daysElapsed) + 1));
+  const actualPercent = Math.min(100, Math.round((currentDay / roomDuration) * 100));
+  const progressPercent = Math.max(2, actualPercent); // so the bar is visible
   const isTimeExpired = activeRoom?.expires_at
     ? new Date(activeRoom.expires_at).getTime() <= Date.now()
     : false;
