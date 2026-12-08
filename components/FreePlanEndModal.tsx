@@ -307,7 +307,8 @@ export default function FreePlanEndModal({
           type: 'info',
           title: '30-Day Journey Already Active',
           message: 'You already have an active 30-day room. You can start a new 30-day journey after this room ends.',
-          buttons: [{ text: 'OK' }],
+          confirmText: 'OK',
+          onConfirm: () => setCustomAlert((prev: any) => ({ ...prev, visible: false })),
         });
         return;
       }
@@ -319,10 +320,13 @@ export default function FreePlanEndModal({
           title: 'Replace Current 7-Day Room?',
           message:
             'You currently have an active 7-day room. If you buy the 30-day journey, your current room will be closed and a new 30-day room with a new code will be created.',
-          buttons: [
-            { text: 'Cancel', style: 'cancel' },
-            { text: 'Proceed', onPress: () => executePurchase(currentRoom.id) },
-          ],
+          cancelText: 'Cancel',
+          confirmText: 'Proceed',
+          onCancel: () => setCustomAlert((prev: any) => ({ ...prev, visible: false })),
+          onConfirm: () => {
+            setCustomAlert((prev: any) => ({ ...prev, visible: false }));
+            executePurchase(currentRoom.id);
+          },
         });
         return;
       }
