@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { DeviceEventEmitter } from 'react-native';
+import { Image as ExpoImage } from 'expo-image';
 import api from './api';
 
 // ── Default Category Images (Instant Synchronous Fallback) ──
@@ -79,6 +80,18 @@ export const syncCategoryImages = async (): Promise<Record<string, string>> => {
           });
         }
       });
+
+      // Prefetch all active category images into memory & disk cache immediately
+      const uniqueUrls = Array.from(
+        new Set(
+          categories
+            .map((c) => c.icon_url || c.image_url)
+            .filter((u): u is string => typeof u === 'string' && u.startsWith('http'))
+        )
+      );
+      if (uniqueUrls.length > 0) {
+        ExpoImage.prefetch(uniqueUrls, 'memory-disk').catch(() => {});
+      }
 
       // Persist to AsyncStorage for instant zero-latency loads on app restarts
       AsyncStorage.setItem('cachedCategoryImages', JSON.stringify(categoryImageMemoryMap)).catch(() => {});
