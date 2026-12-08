@@ -7,6 +7,7 @@ import React, {
 import {
   ActivityIndicator,
   Animated,
+  DeviceEventEmitter,
   FlatList,
   Image,
   Modal,
@@ -524,8 +525,14 @@ export default function StoreScreen() {
       return (
         <TouchableOpacity
           activeOpacity={0.92}
-          onPress={() => openPack(item)}
-          disabled={locked || soldOut}
+          onPress={() => {
+            if (locked) {
+              DeviceEventEmitter.emit('app:showPlansModal', { reason: 'home_banner' });
+              return;
+            }
+            openPack(item);
+          }}
+          disabled={soldOut}
           style={[
             styles.packCardWrap,
             {
