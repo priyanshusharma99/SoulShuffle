@@ -19,6 +19,7 @@ import * as Haptics from 'expo-haptics';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import RevenueCatService from '@/services/revenueCatService';
 import { getActiveRoom, leaveRoom, createRoom } from '@/services/roomService';
+import CustomAlertModal from '@/components/CustomAlertModal';
 import api from '@/services/api';
 
 export type PricingVariantReason =
@@ -159,6 +160,11 @@ export default function FreePlanEndModal({
   const [productId, setProductId] = useState<string>('soulshuffle_monthly_99');
   const [isProcessing, setIsProcessing] = useState(false);
   const [purchaseSuccess, setPurchaseSuccess] = useState(false);
+  const [customAlert, setCustomAlert] = useState<any>({
+    visible: false,
+    title: '',
+    message: '',
+  });
 
   // Fetch dynamic active plan config (productId & price) while keeping PDF layout & copy exact
   useEffect(() => {
@@ -296,23 +302,28 @@ export default function FreePlanEndModal({
         (!currentRoom.expires_at || new Date(currentRoom.expires_at).getTime() > Date.now());
 
       if (isRoomAlive && currentRoom.expiry_type === '30_DAYS') {
-        Alert.alert(
-          '30-Day Journey Already Active',
-          'You already have an active 30-day room. You can start a new 30-day journey after this room ends.',
-          [{ text: 'OK' }]
-        );
+        setCustomAlert({
+          visible: true,
+          type: 'info',
+          title: '30-Day Journey Already Active',
+          message: 'You already have an active 30-day room. You can start a new 30-day journey after this room ends.',
+          buttons: [{ text: 'OK' }],
+        });
         return;
       }
 
       if (isRoomAlive && currentRoom.expiry_type === '7_DAYS') {
-        Alert.alert(
-          'Replace Current 7-Day Room?',
-          'You currently have an active 7-day room. If you buy the 30-day journey, your current room will be closed and a new 30-day room with a new code will be created.',
-          [
+        setCustomAlert({
+          visible: true,
+          type: 'warning',
+          title: 'Replace Current 7-Day Room?',
+          message:
+            'You currently have an active 7-day room. If you buy the 30-day journey, your current room will be closed and a new 30-day room with a new code will be created.',
+          buttons: [
             { text: 'Cancel', style: 'cancel' },
             { text: 'Proceed', onPress: () => executePurchase(currentRoom.id) },
-          ]
-        );
+          ],
+        });
         return;
       }
 
@@ -467,6 +478,10 @@ export default function FreePlanEndModal({
           </View>
         </View>
       </View>
+      <CustomAlertModal
+        config={customAlert}
+        onClose={() => setCustomAlert((prev: any) => ({ ...prev, visible: false }))}
+      />
     </Modal>
   );
 }

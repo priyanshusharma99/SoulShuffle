@@ -25,7 +25,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useColorScheme } from '@/hooks/use-color-scheme';
 import { useUserAvatar } from '@/hooks/use-user-avatar';
-import { resolveAvatarSource } from '@/constants/avatarImages';
+import AvatarImage from '@/components/AvatarImage';
 import { useSidebar } from '@/context/SidebarContext';
 import { getActiveRoom, Room } from '@/services/roomService';
 import { CARD_PACKS, CardPack } from '@/constants/cardPacks';
@@ -687,8 +687,8 @@ export default function StoreScreen() {
           </TouchableOpacity>
           <Text style={styles.brand}>SoulShuffle</Text>
           <TouchableOpacity onPress={() => router.push('/profile')}>
-            <Image
-              source={resolveAvatarSource(userAvatar)}
+            <AvatarImage
+              url={userAvatar}
               style={styles.avatar}
             />
           </TouchableOpacity>
@@ -793,17 +793,6 @@ export default function StoreScreen() {
                 offset: snap * itemIndex,
                 index: itemIndex,
               })}
-              scrollEventThrottle={16}
-              onScroll={(event) => {
-                const raw = Math.round(
-                  event.nativeEvent.contentOffset.x / snap
-                );
-                const clamped = Math.max(
-                  0,
-                  Math.min(CARD_PACKS.length - 1, raw)
-                );
-                if (clamped !== index) setIndex(clamped);
-              }}
               onMomentumScrollEnd={(event) => {
                 const nextIndex = Math.round(
                   event.nativeEvent.contentOffset.x / snap
