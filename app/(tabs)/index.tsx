@@ -51,7 +51,7 @@ import { useSidebar } from "@/context/SidebarContext";
 import { useNotifications } from "@/context/NotificationContext";
 import { getMyProfile, getMyProfileCached } from "@/services/authService";
 import { useUserAvatar } from "@/hooks/use-user-avatar";
-import { resolveAvatarSource } from "@/constants/avatarImages";
+import AvatarImage from "@/components/AvatarImage";
 import { ANIMATED_AVATARS } from "@/constants/avatars";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import api from "@/services/api";
@@ -1506,8 +1506,20 @@ export default function Dashboard() {
       if (payload?.reason) setPlansModalReason(payload.reason);
       setShowPlansModal(true);
     });
-    return () => sub.remove();
-  }, []);
+    const roomSub = DeviceEventEmitter.addListener('app:roomUpdated', (newRoom?: Room | null) => {
+      if (newRoom) {
+        setActiveRoom(newRoom);
+        setRoomModalVisible(false);
+        setSelectedExpiry('30_DAYS');
+      } else {
+        fetchActiveRoom();
+      }
+    });
+    return () => {
+      sub.remove();
+      roomSub.remove();
+    };
+  }, [fetchActiveRoom]);
 
 
   return (
@@ -1797,8 +1809,8 @@ export default function Dashboard() {
               )}
             </TouchableOpacity>
             <TouchableOpacity onPress={() => navigateTo("/profile")}>
-              <Image
-                source={resolveAvatarSource(userAvatar)}
+              <AvatarImage
+                url={userAvatar}
                 style={{ width: 34, height: 34, borderRadius: 17, borderWidth: 1.5, borderColor: "#ff2d55" }}
               />
             </TouchableOpacity>

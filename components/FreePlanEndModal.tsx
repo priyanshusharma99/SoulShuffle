@@ -10,6 +10,7 @@ import {
   Alert,
   Platform,
   Linking,
+  DeviceEventEmitter,
   useWindowDimensions,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -269,23 +270,21 @@ export default function FreePlanEndModal({
       if (oldRoomIdToLeave) {
         await leaveRoom(oldRoomIdToLeave).catch(() => {});
       }
-      await createRoom('30_DAYS').catch(() => {});
+      const newRoom = await createRoom('30_DAYS').catch(() => null);
 
-      setPurchaseSuccess(true);
-      triggerHaptic(Haptics.ImpactFeedbackStyle.Heavy);
+      // Notify Home screen immediately so new 30-day room & code appear without refresh
+      DeviceEventEmitter.emit('app:roomUpdated', newRoom);
 
-      setTimeout(() => {
-        setIsProcessing(false);
-        setPurchaseSuccess(false);
-        onClose();
-        if (onSuccess) {
-          onSuccess();
-        } else {
-          try {
-            router.navigate('/(tabs)');
-          } catch {}
-        }
-      }, 1200);
+      setIsProcessing(false);
+      setPurchaseSuccess(false);
+      onClose();
+      if (onSuccess) {
+        onSuccess();
+      } else {
+        try {
+          router.replace('/(tabs)');
+        } catch {}
+      }
     } catch {
       setIsProcessing(false);
     }
