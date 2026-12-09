@@ -83,6 +83,7 @@ export default function StoreScreen() {
 
   const [loading, setLoading] = useState(true);
   const [is30Days, setIs30Days] = useState(false);
+  const [isWaitingPartner, setIsWaitingPartner] = useState(false);
   const [availability, setAvailability] =
     useState<PackAvailability>(EMPTY_AVAILABILITY);
   const [index, setIndex] = useState(0);
@@ -174,6 +175,9 @@ export default function StoreScreen() {
     try {
       const activeRoom = await getActiveRoom().catch(() => null);
       setIs30Days(isPaidJourney(activeRoom));
+      setIsWaitingPartner(
+        Boolean(activeRoom && isPaidJourney(activeRoom) && (!activeRoom.partner_id || activeRoom.status !== 'ACTIVE'))
+      );
 
       const avail = await loadPackAvailability(activeRoom);
       setAvailability(avail);
@@ -263,6 +267,15 @@ export default function StoreScreen() {
         setPayState('idle');
         setIs30Days(false);
         showToast('Packs unlock on your 30-day journey');
+        return;
+      }
+
+      if (!activeRoom.partner_id || activeRoom.status !== 'ACTIVE') {
+        buyingRef.current = false;
+        setPayState('failed');
+        setPayError(
+          "Your partner hasn't joined the room yet. You can buy extra packs once your partner joins."
+        );
         return;
       }
 
@@ -746,6 +759,22 @@ export default function StoreScreen() {
             >
               <Text style={styles.freeActionText}>See journey</Text>
             </TouchableOpacity>
+          </View>
+        )}
+
+        {is30Days && isWaitingPartner && (
+          <View style={styles.freeBanner}>
+            <View style={styles.freeIcon}>
+              <Ionicons name="people-outline" size={17} color="#FF6BA6" />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.freeTitle, { color: titleColor }]}>
+                Waiting for your partner to join
+              </Text>
+              <Text style={[styles.freeText, { color: subtitleColor }]}>
+                You can buy extra card packs once your partner joins your room.
+              </Text>
+            </View>
           </View>
         )}
 
