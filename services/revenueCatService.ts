@@ -3,6 +3,9 @@ import { Platform } from 'react-native';
 
 class RevenueCatService {
   private static isConfigured = false;
+  private static cachedOfferings: any = null;
+  private static cachedOfferingsAt = 0;
+  private static cachedProducts: Map<string, any> = new Map();
 
   static async initialize(userId?: string): Promise<void> {
     try {
@@ -82,6 +85,37 @@ class RevenueCatService {
     }
   }
 
+  static async preloadProduct(productIdentifier: string): Promise<void> {
+    try {
+      let Purchases: any = null;
+      try {
+        Purchases = require('react-native-purchases').default || require('react-native-purchases');
+      } catch (e) {}
+      if (!Purchases || !productIdentifier) return;
+      if (!this.isConfigured) {
+        await this.initialize();
+      }
+
+      const subsType = Purchases.PURCHASE_TYPE?.SUBS || 'SUBS';
+      const inappType = Purchases.PURCHASE_TYPE?.INAPP || 'INAPP';
+      const [offRes, subRes, inappRes] = await Promise.allSettled([
+        Purchases.getOfferings(),
+        Purchases.getProducts([productIdentifier, `${productIdentifier}:monthly-plan`], subsType),
+        Purchases.getProducts([productIdentifier], inappType),
+      ]);
+
+      if (offRes.status === 'fulfilled' && offRes.value) {
+        this.cachedOfferings = offRes.value;
+        this.cachedOfferingsAt = Date.now();
+      }
+      const subProd = subRes.status === 'fulfilled' && subRes.value?.[0] ? subRes.value[0] : null;
+      const inappProd = inappRes.status === 'fulfilled' && inappRes.value?.[0] ? inappRes.value[0] : null;
+      if (subProd || inappProd) {
+        this.cachedProducts.set(productIdentifier, subProd || inappProd);
+      }
+    } catch {}
+  }
+
   static async purchaseProduct(productIdentifier: string): Promise<any> {
     try {
       let Purchases: any = null;
@@ -94,11 +128,7 @@ class RevenueCatService {
         return { fallback: true, success: true };
       }
 
-      // 1. Try resolving through RevenueCat Offerings (current and all registered offerings)
-      try {
-        const offerings = await Purchases.getOfferings();
-        
-        // Collect packages from current offering AND all offerings in offerings.all
+      const matchOfferingPkg = (offerings: any) => {
         const packagePool: any[] = [];
         if (offerings?.current?.availablePackages) {
           packagePool.push(...offerings.current.availablePackages);
@@ -114,77 +144,70 @@ class RevenueCatService {
             }
           });
         }
-
-        if (packagePool.length > 0) {
-          const targetLower = productIdentifier.toLowerCase();
-          const isMonthlyTarget = targetLower.includes('monthly') || targetLower.includes('99');
-
-          // Exact or flexible match
-          const matchedPkg = packagePool.find((pkg: any) => {
+        if (packagePool.length === 0) return null;
+        const targetLower = productIdentifier.toLowerCase();
+        const isMonthlyTarget = targetLower.includes('monthly') || targetLower.includes('99');
+        return (
+          packagePool.find((pkg: any) => {
             const pId = (pkg.product?.identifier || '').toLowerCase();
             const pkgId = (pkg.identifier || '').toLowerCase();
             const pkgType = (pkg.packageType || '').toUpperCase();
-
-            // Match exact product or package identifier
             if (pId === targetLower || pkgId === targetLower) return true;
             if (pId === `${targetLower}:monthly-plan`) return true;
-
-            // Match RevenueCat standard identifiers
             if (isMonthlyTarget) {
               if (pkgId === '$rc_monthly' || pkgId === 'monthly' || pkgType === 'MONTHLY') return true;
               if (pkgId.includes('monthly') || pId.includes('monthly')) return true;
             }
-
             return false;
-          }) || (isMonthlyTarget ? packagePool[0] : null);
-
-          if (matchedPkg) {
-            console.log('[RevenueCatService] Purchasing via matched offering package:', matchedPkg.identifier);
-            const result = await Purchases.purchasePackage(matchedPkg);
-            return result;
-          }
-        }
-      } catch (offeringErr: any) {
-        console.log('[RevenueCatService] Offerings lookup notice:', offeringErr?.message || offeringErr);
-      }
-
-      // 2. Try fetching as Subscription (Google Play Billing v5/v6+)
-      let storeProduct: any = null;
-      try {
-        const subProducts = await Purchases.getProducts(
-          [productIdentifier, `${productIdentifier}:monthly-plan`],
-          Purchases.PURCHASE_TYPE?.SUBS || 'SUBS'
+          }) || (isMonthlyTarget ? packagePool[0] : null)
         );
-        if (subProducts && subProducts.length > 0) {
-          storeProduct = subProducts[0];
-        }
-      } catch (subErr) {
-        console.log('[RevenueCatService] Subscription product lookup notice:', subErr);
-      }
+      };
 
-      // 3. Fallback to INAPP product lookup if not a subscription
-      if (!storeProduct) {
-        try {
-          const inappProducts = await Purchases.getProducts(
-            [productIdentifier],
-            Purchases.PURCHASE_TYPE?.INAPP || 'INAPP'
-          );
-          if (inappProducts && inappProducts.length > 0) {
-            storeProduct = inappProducts[0];
-          }
-        } catch (inappErr) {
-          console.log('[RevenueCatService] INAPP product lookup notice:', inappErr);
+      // 0. Instant zero-latency path if preloaded when modal opened
+      const offeringsFresh = this.cachedOfferings && (Date.now() - this.cachedOfferingsAt < 5 * 60 * 1000);
+      if (offeringsFresh) {
+        const cachedPkg = matchOfferingPkg(this.cachedOfferings);
+        if (cachedPkg) {
+          return await Purchases.purchasePackage(cachedPkg);
         }
       }
+      const cachedProd = this.cachedProducts.get(productIdentifier);
+      if (cachedProd) {
+        if (cachedProd.defaultOption && typeof Purchases.purchaseSubscriptionOption === 'function') {
+          return await Purchases.purchaseSubscriptionOption(cachedProd.defaultOption);
+        }
+        return await Purchases.purchaseStoreProduct(cachedProd);
+      }
 
-      let result: any = null;
+      // 1. Parallel lookup (Offerings + SUBS + INAPP simultaneously instead of slow waterfall)
+      const subsType = Purchases.PURCHASE_TYPE?.SUBS || 'SUBS';
+      const inappType = Purchases.PURCHASE_TYPE?.INAPP || 'INAPP';
+      const [offRes, subRes, inappRes] = await Promise.allSettled([
+        Purchases.getOfferings(),
+        Purchases.getProducts([productIdentifier, `${productIdentifier}:monthly-plan`], subsType),
+        Purchases.getProducts([productIdentifier], inappType),
+      ]);
+
+      if (offRes.status === 'fulfilled' && offRes.value) {
+        this.cachedOfferings = offRes.value;
+        this.cachedOfferingsAt = Date.now();
+        const matchedPkg = matchOfferingPkg(offRes.value);
+        if (matchedPkg) {
+          return await Purchases.purchasePackage(matchedPkg);
+        }
+      }
+
+      const storeProduct =
+        (subRes.status === 'fulfilled' && subRes.value?.[0]) ||
+        (inappRes.status === 'fulfilled' && inappRes.value?.[0]) ||
+        null;
+
       if (storeProduct) {
+        this.cachedProducts.set(productIdentifier, storeProduct);
         if (storeProduct.defaultOption && typeof Purchases.purchaseSubscriptionOption === 'function') {
-          result = await Purchases.purchaseSubscriptionOption(storeProduct.defaultOption);
-        } else {
-          result = await Purchases.purchaseStoreProduct(storeProduct);
+          return await Purchases.purchaseSubscriptionOption(storeProduct.defaultOption);
         }
-        return result;
+        return await Purchases.purchaseStoreProduct(storeProduct);
       }
 
       // 4. If product not found on Google Play (e.g., propagation delay or dev environment)
@@ -215,6 +238,137 @@ class RevenueCatService {
       console.warn('[RevenueCatService] Native purchase skipped/fallback:', e?.message || e);
       // Return safe fallback so backend activation can proceed during testing
       return { fallback: true, error: e?.message || 'Store billing error' };
+    }
+  }
+
+  /**
+   * Buys a one-time (consumable) card pack.
+   *
+   * Unlike `purchaseProduct`, this never falls back silently in production:
+   * if the product is missing on the store, the user is told before any money
+   * can be taken. In development (`__DEV__`) a dev fallback is returned so the
+   * whole flow can be tested before the Play products are created.
+   */
+  static async purchaseConsumable(
+    productIdentifier: string
+  ): Promise<{
+    success: boolean;
+    cancelled?: boolean;
+    unavailable?: boolean;
+    devFallback?: boolean;
+    transactionId?: string;
+    productId?: string;
+    error?: string;
+  }> {
+    try {
+      let Purchases: any = null;
+      try {
+        Purchases = require('react-native-purchases').default || require('react-native-purchases');
+      } catch (e) {}
+
+      if (!Purchases) {
+        if (__DEV__) {
+          return {
+            success: true,
+            devFallback: true,
+            transactionId: `DEV-${Date.now()}`,
+            productId: productIdentifier,
+          };
+        }
+        return {
+          success: false,
+          unavailable: true,
+          error: 'The store is not available on this device.',
+        };
+      }
+
+      if (!this.isConfigured) {
+        await this.initialize();
+      }
+
+      let products: any[] = [];
+      try {
+        products = await Purchases.getProducts(
+          [productIdentifier],
+          Purchases.PURCHASE_TYPE?.INAPP ||
+            Purchases.PRODUCT_CATEGORY?.NON_SUBSCRIPTION
+        );
+      } catch (lookupError) {
+        console.log('[RevenueCatService] Pack lookup failed:', lookupError);
+      }
+
+      if (!products || products.length === 0) {
+        if (__DEV__) {
+          console.log(
+            `[RevenueCatService] Dev fallback for "${productIdentifier}" (product not on the store yet).`
+          );
+          return {
+            success: true,
+            devFallback: true,
+            transactionId: `DEV-${Date.now()}`,
+            productId: productIdentifier,
+          };
+        }
+        return {
+          success: false,
+          unavailable: true,
+          error: 'This pack is not available yet. Please try again soon.',
+        };
+      }
+
+      let result: any;
+      try {
+        result = await Purchases.purchaseStoreProduct(products[0]);
+      } catch (purchaseError: any) {
+        // In dev, if the store product is misconfigured, still allow testing the
+        // full card-delivery flow (no real money is charged by this fallback).
+        if (__DEV__) {
+          const msg = String(purchaseError?.message || purchaseError || '');
+          console.log(
+            `[RevenueCatService] Dev fallback after purchase error for "${productIdentifier}":`,
+            msg
+          );
+          return {
+            success: true,
+            devFallback: true,
+            transactionId: `DEV-${Date.now()}`,
+            productId: productIdentifier,
+          };
+        }
+        throw purchaseError;
+      }
+
+      try {
+        if (typeof Purchases.invalidateCustomerInfoCache === 'function') {
+          await Purchases.invalidateCustomerInfoCache();
+        }
+      } catch (cacheError) {}
+
+      const transaction =
+        result?.transaction || result?.storeTransaction || result?.purchases?.[0] || {};
+      const transactionId =
+        String(
+          transaction?.transactionIdentifier ||
+            transaction?.orderId ||
+            transaction?.identifier ||
+            ''
+        ) || `${productIdentifier}-${Date.now()}`;
+
+      return {
+        success: true,
+        transactionId,
+        productId: productIdentifier,
+      };
+    } catch (e: any) {
+      if (e?.userCancelled || e?.code === '1' || e?.code === 'PurchaseCancelledError') {
+        return { success: false, cancelled: true };
+      }
+      const message = String(e?.message || e || '').trim();
+      console.warn('[RevenueCatService] Pack purchase failed:', message);
+      return {
+        success: false,
+        error: message || 'Payment failed. Please try again.',
+      };
     }
   }
 

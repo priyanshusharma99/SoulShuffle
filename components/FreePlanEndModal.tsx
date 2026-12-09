@@ -178,22 +178,39 @@ export default function FreePlanEndModal({
     message: '',
   });
 
-  // Fetch dynamic active plan config (productId & price) while keeping PDF layout & copy exact
+  const preloadedRoomRef = React.useRef<any>(null);
+  const preloadedRoomFetchedRef = React.useRef(false);
+
+  // Fetch dynamic active plan config + pre-warm activeRoom & RevenueCat product for instant checkout
   useEffect(() => {
     let isMounted = true;
     const fetchPlanConfig = async () => {
       try {
-        const res = await api.get('/plans/membership');
-        const activePlans = res.data?.data?.active_plans;
+        const [planRes, roomRes] = await Promise.allSettled([
+          api.get('/plans/membership'),
+          getActiveRoom(),
+        ]);
+
+        if (isMounted && roomRes.status === 'fulfilled') {
+          preloadedRoomRef.current = roomRes.value || null;
+          preloadedRoomFetchedRef.current = true;
+        }
+
+        const activePlans = planRes.status === 'fulfilled' ? planRes.value?.data?.data?.active_plans : null;
         if (isMounted && activePlans && Object.keys(activePlans).length > 0) {
           const list = Object.values(activePlans).filter((p: any) => p?.enabled !== false) as any[];
           const primary = list[0];
           if (primary) {
             if (primary.id) setPlanId(primary.id);
-            if (primary.productId) setProductId(primary.productId);
+            if (primary.productId) {
+              setProductId(primary.productId);
+              RevenueCatService.preloadProduct(primary.productId).catch(() => {});
+            }
             if (primary.price) setPriceLabel(primary.price);
             else if (primary.price_numeric) setPriceLabel(`₹${primary.price_numeric}`);
           }
+        } else if (isMounted) {
+          RevenueCatService.preloadProduct(productId).catch(() => {});
         }
       } catch {
         // Fallback to ₹299 / soulshuffle_monthly_99
@@ -207,6 +224,13 @@ export default function FreePlanEndModal({
       isMounted = false;
     };
   }, [visible]);
+
+  // Preload coupon product as soon as a coupon is applied so Pay tap is instant
+  useEffect(() => {
+    if (visible && appliedCoupon?.product_id && appliedCoupon.discount_percent < 100) {
+      RevenueCatService.preloadProduct(appliedCoupon.product_id).catch(() => {});
+    }
+  }, [visible, appliedCoupon]);
 
   if (!visible) return null;
 
@@ -277,21 +301,28 @@ export default function FreePlanEndModal({
         if (res && (res.alreadySubscribed || (res.error && !res.fallback))) {
           setIsProcessing(false);
           if (res.alreadySubscribed) {
-            Alert.alert(
-              'Already Subscribed in Google Play',
-              "Your device's Google Play account already has an active 30-day journey subscription.",
-              [
-                { text: 'Close', style: 'cancel' },
-                {
-                  text: 'Manage in Play Store',
-                  onPress: () => {
-                    Linking.openURL('https://play.google.com/store/account/subscriptions').catch(() => {});
-                  },
-                },
-              ]
-            );
+            setCustomAlert({
+              visible: true,
+              type: 'info',
+              title: 'Already Subscribed in Google Play',
+              message: "Your device's Google Play account already has an active 30-day journey subscription.",
+              cancelText: 'Close',
+              confirmText: 'Manage in Play Store',
+              onCancel: () => setCustomAlert((prev: any) => ({ ...prev, visible: false })),
+              onConfirm: () => {
+                setCustomAlert((prev: any) => ({ ...prev, visible: false }));
+                Linking.openURL('https://play.google.com/store/account/subscriptions').catch(() => {});
+              },
+            });
           } else if (res.error && !res.fallback) {
-            Alert.alert('Payment Cancelled or Failed', res.error, [{ text: 'OK' }]);
+            setCustomAlert({
+              visible: true,
+              type: 'error',
+              title: 'Payment Cancelled or Failed',
+              message: res.error,
+              confirmText: 'OK',
+              onConfirm: () => setCustomAlert((prev: any) => ({ ...prev, visible: false })),
+            });
           }
           return;
         }
@@ -340,7 +371,9 @@ export default function FreePlanEndModal({
   const handlePurchase = async () => {
     triggerHaptic(Haptics.ImpactFeedbackStyle.Light);
     try {
-      const currentRoom = await getActiveRoom().catch(() => null);
+      const currentRoom = preloadedRoomFetchedRef.current
+        ? preloadedRoomRef.current
+        : await getActiveRoom().catch(() => null);
       const isRoomAlive =
         currentRoom &&
         currentRoom.status !== 'EXPIRED' &&

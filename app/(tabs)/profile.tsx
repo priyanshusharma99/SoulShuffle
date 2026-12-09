@@ -161,6 +161,18 @@ export default function Profile() {
   const [isUpdatingAvatar, setIsUpdatingAvatar] = useState(false);
   const [isAvatarModalOpen, setIsAvatarModalOpen] = useState(false);
   const [selectedAvatarCategory, setSelectedAvatarCategory] = useState<string>('All');
+  const [journeyPriceLabel, setJourneyPriceLabel] = useState('₹299');
+
+  useEffect(() => {
+    api.get('/plans/membership')
+      .then((res) => {
+        const activePlans = res?.data?.data?.active_plans;
+        const primary = activePlans ? (Object.values(activePlans).find((p: any) => p?.enabled !== false) as any) : null;
+        if (primary?.price) setJourneyPriceLabel(String(primary.price));
+        else if (primary?.price_numeric) setJourneyPriceLabel(`₹${primary.price_numeric}`);
+      })
+      .catch(() => {});
+  }, []);
 
   // ── Load cached profile & active room instantly on mount ───────────────────
   useEffect(() => {
@@ -596,7 +608,7 @@ export default function Profile() {
       setCustomAlert({
         visible: true,
         title: "⚠️ Leave your 30-day journey?",
-        message: "Warning: This is a paid 30-day journey. If you disconnect or leave, your journey will end immediately and cannot be restored or refunded.\n\nTo start a new 30-day journey later, you will have to pay ₹99 again.\n\nAre you sure you want to proceed?",
+        message: `Warning: This is a paid 30-day journey. If you disconnect or leave, your journey will end immediately and cannot be restored or refunded.\n\nTo start a new 30-day journey later, you will have to pay ${journeyPriceLabel} again.\n\nAre you sure you want to proceed?`,
         cancelText: "Keep My Journey",
         confirmText: "I Understand, Continue",
         onCancel: () => {},
@@ -605,7 +617,7 @@ export default function Profile() {
             setCustomAlert({
               visible: true,
               title: "Final Confirmation: End Pass?",
-              message: "This action is permanent and non-refundable. Your couple room will close and your ₹99 pass will be permanently cancelled.\n\nDisconnect now?",
+              message: `This action is permanent and non-refundable. Your couple room will close and your ${journeyPriceLabel} pass will be permanently cancelled.\n\nDisconnect now?`,
               cancelText: "Cancel & Stay",
               confirmText: "Yes, Permanently Leave",
               onCancel: () => {},

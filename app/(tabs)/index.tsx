@@ -258,6 +258,18 @@ export default function Dashboard() {
   const hasAutoPromptedPlanModalRef = useRef(false);
 
   const [currentUserId, setCurrentUserId] = useState<string | null>(memoryDashboardCurrentUserId);
+  const [journeyPriceLabel, setJourneyPriceLabel] = useState("₹299");
+
+  useEffect(() => {
+    api.get('/plans/membership')
+      .then((res) => {
+        const activePlans = res?.data?.data?.active_plans;
+        const primary = activePlans ? (Object.values(activePlans).find((p: any) => p?.enabled !== false) as any) : null;
+        if (primary?.price) setJourneyPriceLabel(String(primary.price));
+        else if (primary?.price_numeric) setJourneyPriceLabel(`₹${primary.price_numeric}`);
+      })
+      .catch(() => {});
+  }, []);
   const [userName, setUserName] = useState(memoryDashboardUserName);
   const [partnerName, setPartnerName] = useState("Partner");
   const [partnerAvatar, setPartnerAvatar] = useState<string | null>(
@@ -1292,7 +1304,7 @@ export default function Dashboard() {
       setCustomAlert({
         visible: true,
         title: "⚠️ Leave your 30-day journey?",
-        message: "Warning: This is a paid 30-day journey. If you disconnect or leave, your journey will end immediately and cannot be restored or refunded.\n\nTo start a new 30-day journey later, you will have to pay ₹99 again.\n\nAre you sure you want to proceed?",
+        message: `Warning: This is a paid 30-day journey. If you disconnect or leave, your journey will end immediately and cannot be restored or refunded.\n\nTo start a new 30-day journey later, you will have to pay ${journeyPriceLabel} again.\n\nAre you sure you want to proceed?`,
         cancelText: "Keep My Journey",
         confirmText: "I Understand, Continue",
         onCancel: () => {},
@@ -1302,7 +1314,7 @@ export default function Dashboard() {
             setCustomAlert({
               visible: true,
               title: "Final Confirmation: End Pass?",
-              message: "This action is permanent and non-refundable. Your couple room will close and your ₹99 pass will be permanently cancelled.\n\nDisconnect now?",
+              message: `This action is permanent and non-refundable. Your couple room will close and your ${journeyPriceLabel} pass will be permanently cancelled.\n\nDisconnect now?`,
               cancelText: "Cancel & Stay",
               confirmText: "Yes, Permanently Leave",
               onCancel: () => {},
@@ -1375,7 +1387,7 @@ export default function Dashboard() {
       case "7_DAYS":
         return "7 Days (Free)";
       case "30_DAYS":
-        return "30-day journey · ₹99";
+        return `30-day journey · ${journeyPriceLabel}`;
     }
   };
 
