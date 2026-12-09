@@ -209,6 +209,12 @@ class GameSocket {
     }
   }
 
+  static emitSignal(event: string, payload: any) {
+    if (this.socket && this.socket.connected) {
+      this.socket.emit(event, payload);
+    }
+  }
+
   static on(event: string, callback: Function) {
     if (!this.callbacks[event]) {
       this.callbacks[event] = [];

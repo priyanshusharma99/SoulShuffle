@@ -252,12 +252,16 @@ export const NotificationProvider = ({ children }: { children: React.ReactNode }
         console.warn('[Notifications] Failed to obtain native device push token:', deviceErr);
       }
 
-      // 4. Send token(s) to backend if user is logged in
+      // 4. Send token(s) + device timezone to backend if user is logged in
       const expoToSend = pushToken || (await AsyncStorage.getItem('expoPushToken'));
       const fcmToSend = fcmToken || (await AsyncStorage.getItem('fcmPushToken'));
-      const combinedKey = `${expoToSend || ''}|${fcmToSend || ''}`;
+      let deviceTimezone = 'Asia/Kolkata';
+      try {
+        deviceTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata';
+      } catch {}
+      const combinedKey = `${expoToSend || ''}|${fcmToSend || ''}|${deviceTimezone}`;
 
-      if (expoToSend || fcmToSend) {
+      if (expoToSend || fcmToSend || deviceTimezone) {
         const accessToken = await AsyncStorage.getItem('accessToken');
         if (accessToken && lastRegisteredTokenRef.current !== combinedKey) {
           try {
@@ -265,9 +269,10 @@ export const NotificationProvider = ({ children }: { children: React.ReactNode }
               pushToken: expoToSend || undefined,
               fcmToken: fcmToSend || undefined,
               platform: Platform.OS,
+              timezone: deviceTimezone,
             });
             lastRegisteredTokenRef.current = combinedKey;
-            console.log('[Notifications] Push tokens registered on backend');
+            console.log('[Notifications] Push tokens + timezone registered on backend:', deviceTimezone);
           } catch (apiErr) {
             console.warn('[Notifications] Failed to send push token to backend:', apiErr);
           }
@@ -316,19 +321,47 @@ export const NotificationProvider = ({ children }: { children: React.ReactNode }
   useEffect(() => {
     if (Platform.OS === 'web') return;
 
-    const handleTapData = (data: any) => {
+    const resolveTargetScreen = (data: any) => {
+      const explicitRoute = String(data?.route || '');
+      if (explicitRoute) return explicitRoute;
+      const t = String(data?.type || '');
+      if (t.startsWith('COIN_TOSS')) return 'CoinToss';
+      if (['PENALTY_RECEIVED', 'CARD_REJECTED', 'PENALTY_CARD_STOLEN', 'DEFLECT_CARD_EARNED', 'DEFLECT_LOW_WARNING', 'PENALTY_CLEARED', 'COMEBACK_AFTER_PENALTY'].includes(t)) return 'History';
+      if (['SEND_BAN_RECEIVED', 'SEND_BAN_LIFTED', 'NEW_BUNDLE_AVAILABLE', 'BUNDLE_ENDING_SOON', 'PARTNER_GIFTED_BUNDLE', 'COUNTDOWN_BAN_LIFT'].includes(t)) return 'Store';
+      if (['DAILY_STREAK_MILESTONE', 'STREAK_AT_RISK', 'STREAK_LOST', 'STREAK_SAVED', 'WEEKLY_RECAP', 'PROFILE_UPDATED', 'RELATIONSHIP_MILESTONE', 'COMPLETION_RATE_MILESTONE', 'LEVEL_UP', 'TOP_COUPLES_TIER', 'PARTNER_HIT_MILESTONE', 'MONTHLY_JOURNEY', 'COUNTDOWN_STREAK'].includes(t)) return 'Profile';
+      if (['MANUAL_BROADCAST', 'MANUAL_SINGLE', 'ADMIN_BROADCAST'].includes(t) || data?.is_system_alert) return 'Popup';
+      return 'Main';
+    };
+
+    const handleTapData = (data: any, contentTitle?: string, contentBody?: string) => {
       setTimeout(() => {
         try {
-          if (data?.room_id || data?.send_id || data?.card_id) {
+          const route = resolveTargetScreen(data);
+          if (route === 'Popup') {
+            router.push('/notifications');
+            if (contentTitle || contentBody) {
+              Alert.alert(contentTitle || 'SoulShuffle Announcement', contentBody || '', [{ text: 'OK' }]);
+            }
+          } else if (route === 'History') {
+            router.push('/(tabs)/history');
+          } else if (route === 'Store') {
+            router.push('/(tabs)/store');
+          } else if (route === 'CoinToss') {
+            router.push('/(tabs)/coin-toss');
+          } else if (route === 'Profile') {
+            router.push('/(tabs)/profile');
+          } else if (data?.room_id || data?.send_id || data?.card_id || route === 'Main') {
             router.push('/(tabs)');
-            DeviceEventEmitter.emit('app:openCardSend', data);
+            if (data?.room_id || data?.send_id || data?.card_id) {
+              DeviceEventEmitter.emit('app:openCardSend', data);
+            }
           } else {
             router.push('/notifications');
           }
         } catch (err) {
           console.warn('[Notifications] notification tap navigation error:', err);
         }
-      }, 500);
+      }, 450);
     };
 
     let receivedSubscription: any;
@@ -347,7 +380,8 @@ export const NotificationProvider = ({ children }: { children: React.ReactNode }
 
       if (Notifications?.addNotificationResponseReceivedListener) {
         responseSubscription = Notifications.addNotificationResponseReceivedListener((response: any) => {
-          handleTapData(response?.notification?.request?.content?.data);
+          const content = response?.notification?.request?.content;
+          handleTapData(content?.data, content?.title, content?.body);
         });
       }
 
@@ -356,7 +390,8 @@ export const NotificationProvider = ({ children }: { children: React.ReactNode }
         Notifications.getLastNotificationResponseAsync()
           .then((lastResponse: any) => {
             if (lastResponse) {
-              handleTapData(lastResponse?.notification?.request?.content?.data);
+              const content = lastResponse?.notification?.request?.content;
+              handleTapData(content?.data, content?.title, content?.body);
             }
           })
           .catch(() => {});
@@ -417,6 +452,20 @@ export const NotificationProvider = ({ children }: { children: React.ReactNode }
       // Trigger beautiful in-app modal if it's a stolen penalty card
       if (notification.type === 'PENALTY_CARD_STOLEN' && notification.data) {
         DeviceEventEmitter.emit('app:showPenaltyGift', notification.data);
+      }
+
+      // Show immediate in-app Pop-up alert for Admin System Overall / Custom broadcasts
+      if (
+        notification.data?.is_system_alert ||
+        notification.data?.route === 'Popup' ||
+        notification.type === 'MANUAL_BROADCAST' ||
+        notification.type === 'MANUAL_SINGLE'
+      ) {
+        Alert.alert(
+          notification.title || 'SoulShuffle Announcement',
+          notification.body || '',
+          [{ text: 'OK' }]
+        );
       }
     };
 
