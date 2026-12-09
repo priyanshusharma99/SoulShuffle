@@ -256,43 +256,56 @@ export default function FreePlanEndModal({
     setIsProcessing(true);
 
     try {
-      // 1. Open Google Play / App Store checkout (autopay vs one-time chosen inside gateway)
-      const res = await RevenueCatService.purchaseProduct(effectiveProductId).catch(() => null);
-      if (res && res.cancelled) {
-        setIsProcessing(false);
-        return;
-      }
-
-      if (res && (res.alreadySubscribed || (res.error && !res.fallback))) {
-        setIsProcessing(false);
-        if (res.alreadySubscribed) {
-          Alert.alert(
-            'Already Subscribed in Google Play',
-            "Your device's Google Play account already has an active 30-day journey subscription.",
-            [
-              { text: 'Close', style: 'cancel' },
-              {
-                text: 'Manage in Play Store',
-                onPress: () => {
-                  Linking.openURL('https://play.google.com/store/account/subscriptions').catch(() => {});
-                },
-              },
-            ]
-          );
-        } else if (res.error && !res.fallback) {
-          Alert.alert('Payment Cancelled or Failed', res.error, [{ text: 'OK' }]);
+      // 1. If 100% discount coupon (₹0), bypass Google Play billing directly
+      if (appliedCoupon && appliedCoupon.discount_percent >= 100) {
+        try {
+          await api.post('/store/purchase/membership', {
+            planId,
+            productId: 'FREE_100_COUPON',
+            couponCode: appliedCoupon.code,
+            paymentSource: 'coupon_100',
+          });
+        } catch {}
+      } else {
+        // 1b. Open Google Play / App Store checkout (autopay vs one-time chosen inside gateway)
+        const res = await RevenueCatService.purchaseProduct(effectiveProductId).catch(() => null);
+        if (res && res.cancelled) {
+          setIsProcessing(false);
+          return;
         }
-        return;
-      }
 
-      // 2. Activate 30-day journey on backend
-      try {
-        await api.post('/store/purchase/membership', {
-          planId,
-          productId,
-          paymentSource: Platform.OS === 'android' ? 'google_play' : 'apple_store',
-        });
-      } catch {}
+        if (res && (res.alreadySubscribed || (res.error && !res.fallback))) {
+          setIsProcessing(false);
+          if (res.alreadySubscribed) {
+            Alert.alert(
+              'Already Subscribed in Google Play',
+              "Your device's Google Play account already has an active 30-day journey subscription.",
+              [
+                { text: 'Close', style: 'cancel' },
+                {
+                  text: 'Manage in Play Store',
+                  onPress: () => {
+                    Linking.openURL('https://play.google.com/store/account/subscriptions').catch(() => {});
+                  },
+                },
+              ]
+            );
+          } else if (res.error && !res.fallback) {
+            Alert.alert('Payment Cancelled or Failed', res.error, [{ text: 'OK' }]);
+          }
+          return;
+        }
+
+        // 2. Activate 30-day journey on backend
+        try {
+          await api.post('/store/purchase/membership', {
+            planId,
+            productId: effectiveProductId,
+            couponCode: appliedCoupon?.code || undefined,
+            paymentSource: Platform.OS === 'android' ? 'google_play' : 'apple_store',
+          });
+        } catch {}
+      }
 
       await AsyncStorage.setItem('@soulshuffle_vip_active', 'true');
       await AsyncStorage.setItem(
