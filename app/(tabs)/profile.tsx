@@ -8,19 +8,15 @@ import Animated, { useSharedValue, useAnimatedStyle, withSpring, interpolateColo
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { getMyProfileCached, updateMyProfile, logout } from '@/services/authService';
 import { getActiveRoom, clearRoomCache, leaveRoom } from '@/services/roomService';
+import api from '@/services/api';
 import GameSocket from '@/services/socketService';
 import * as Clipboard from 'expo-clipboard';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { ANIMATED_AVATARS, AVATAR_CATEGORIES, AnimatedAvatar } from '@/constants/avatars';
+import { ANIMATED_AVATARS, AVATAR_CATEGORIES, AnimatedAvatar, DEFAULT_AVATAR_URL } from '@/constants/avatars';
+import { AVATAR_LOCAL_IMAGES, canonicalAvatarUrl } from '@/constants/avatarImages';
+import AvatarImage from '@/components/AvatarImage';
 
-const normalizeAvatarUrl = (url?: string | null): string => {
-  if (!url || url === 'null' || url === 'undefined' || url.trim() === '' || url.includes('dicebear')) {
-    return ANIMATED_AVATARS[0].url;
-  }
-  return url
-    .replace('https://cdn.jsdelivr.net/gh/microsoft/fluentui-emoji@main/', 'https://raw.githubusercontent.com/microsoft/fluentui-emoji/main/')
-    .replace('https://cdn.statically.io/gh/microsoft/fluentui-emoji/main/assets/', 'https://raw.githubusercontent.com/microsoft/fluentui-emoji/main/assets/');
-};
+const normalizeAvatarUrl = (url?: string | null): string => canonicalAvatarUrl(url);
 
 function SmoothThemeSwitch({ isDark, onToggle }: { isDark: boolean; onToggle: () => void }) {
   const progress = useSharedValue(isDark ? 1 : 0);
@@ -161,7 +157,7 @@ export default function Profile() {
   const [partnerAvatar, setPartnerAvatar] = useState<string>(ANIMATED_AVATARS[1].url);
   const [activeRoom, setActiveRoom] = useState<any>(null);
   const [roomActiveTimeText, setRoomActiveTimeText] = useState<string>('No Active Room');
-  const [userAvatar, setUserAvatar] = useState<string>(ANIMATED_AVATARS[0].url);
+  const [userAvatar, setUserAvatar] = useState<string>(DEFAULT_AVATAR_URL);
   const [isUpdatingAvatar, setIsUpdatingAvatar] = useState(false);
   const [isAvatarModalOpen, setIsAvatarModalOpen] = useState(false);
   const [selectedAvatarCategory, setSelectedAvatarCategory] = useState<string>('All');
@@ -278,14 +274,14 @@ export default function Profile() {
         const cleanProfAvatar = normalizeAvatarUrl(profile.avatarUrl);
         setUserAvatar(cleanProfAvatar);
         await AsyncStorage.setItem('cachedUserAvatar', cleanProfAvatar);
-      } else if (cleanAvatar && cleanAvatar !== ANIMATED_AVATARS[0].url) {
+      } else if (cleanAvatar && cleanAvatar !== DEFAULT_AVATAR_URL) {
         // Keep user's chosen custom avatar permanently! Do not revert to default!
         setUserAvatar(cleanAvatar);
         updateMyProfile({ avatar_url: cleanAvatar }).catch(() => {});
       } else {
-        setUserAvatar(cleanAvatar || ANIMATED_AVATARS[0].url);
-        await AsyncStorage.setItem('cachedUserAvatar', cleanAvatar || ANIMATED_AVATARS[0].url);
-        updateMyProfile({ avatar_url: cleanAvatar || ANIMATED_AVATARS[0].url }).catch(() => {});
+        setUserAvatar(DEFAULT_AVATAR_URL);
+        await AsyncStorage.setItem('cachedUserAvatar', DEFAULT_AVATAR_URL);
+        updateMyProfile({ avatar_url: DEFAULT_AVATAR_URL }).catch(() => {});
       }
     } catch (err) {
       console.log('Profile cache read failed in profile.tsx:', err);
@@ -514,19 +510,41 @@ export default function Profile() {
     : ANIMATED_AVATARS.filter((av) => av.category === selectedAvatarCategory);
 
   // ── Suggestion form state ───────────────────────────────
-  const CATEGORIES = ['Romantic 💕', 'Adventure 🏕️', 'Cozy 🕯️', 'Spicy 🔥', 'Creative 🎨'];
+  const CATEGORIES = ['Play & Silly', 'Flirty & Romantic', 'Dates & Adventures', 'Care & Acts of Love', 'Talk & Listen', 'Know Me', 'Repair & Reset', 'Future & Growth'];
   const [suggestionText, setSuggestionText] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('');
   const [submitted, setSubmitted] = useState(false);
   const [inputFocused, setInputFocused] = useState(false);
 
-  const handleSubmitSuggestion = () => {
+  const handleSubmitSuggestion = async () => {
     if (!suggestionText.trim()) return;
+    const text = suggestionText.trim();
+    const category = selectedCategory || null;
+    // Send to backend ("Card ideas" list in admin panel, per requirements).
+    // Confirmation UI shows regardless; failure is logged only.
+    try {
+      await api.post('/profile/card-suggestions', { category, text });
+    } catch (e) {
+      console.warn('[Profile] Card suggestion submit failed (non-fatal):', e);
+    }
     setSubmitted(true);
     setSuggestionText('');
     setSelectedCategory('');
     setTimeout(() => setSubmitted(false), 3500);
   };
+
+  // ── Journey state for the "Your journey" settings row ──
+  const isPaidJourneyActiveProfile = Boolean(
+    activeRoom?.expiry_type === '30_DAYS' &&
+    activeRoom?.status !== 'EXPIRED' &&
+    activeRoom?.status !== 'COMPLETED' &&
+    (!activeRoom?.expires_at || new Date(activeRoom.expires_at).getTime() > Date.now())
+  );
+  const journeyDayProfile = (() => {
+    if (!activeRoom?.created_at) return 1;
+    const day = Math.floor((Date.now() - new Date(activeRoom.created_at).getTime()) / 86400000) + 1;
+    return Math.min(30, Math.max(1, day));
+  })();
 
   const handleCopyRoomCode = async () => {
     if (activeRoom?.code) {
@@ -577,9 +595,9 @@ export default function Profile() {
     if (is30DaysRoom) {
       setCustomAlert({
         visible: true,
-        title: "⚠️ Leave 30-Day VIP Room?",
-        message: "Warning: This is a paid 30-Day VIP Room. If you disconnect or leave this room, your 30-Day Room Pass will end immediately and cannot be restored or refunded.\n\nTo start a new 30-day room later, you will have to pay ₹99 again.\n\nAre you sure you want to proceed?",
-        cancelText: "Keep My Room",
+        title: "⚠️ Leave your 30-day journey?",
+        message: "Warning: This is a paid 30-day journey. If you disconnect or leave, your journey will end immediately and cannot be restored or refunded.\n\nTo start a new 30-day journey later, you will have to pay ₹99 again.\n\nAre you sure you want to proceed?",
+        cancelText: "Keep My Journey",
         confirmText: "I Understand, Continue",
         onCancel: () => {},
         onConfirm: () => {
@@ -626,8 +644,8 @@ export default function Profile() {
             <Text className="text-red-700 dark:text-rose-400 font-black text-xl tracking-tight">SoulShuffle</Text>
           </View>
           <TouchableOpacity onPress={() => setIsAvatarModalOpen(true)} className="w-8 h-8 rounded-full bg-rose-500/10 dark:bg-rose-950/40 items-center justify-center border border-rose-200 dark:border-rose-950/30 p-0.5">
-            <Image
-              source={{ uri: userAvatar }}
+            <AvatarImage
+              url={userAvatar}
               className="w-6 h-6"
               resizeMode="contain"
             />
@@ -648,8 +666,8 @@ export default function Profile() {
                     activeOpacity={0.9}
                     className="absolute right-1/2 mr-[-12px] bg-slate-900 dark:bg-[#200e14] rounded-t-[40px] rounded-br-[40px] rounded-bl-[10px] overflow-hidden w-40 h-40 z-10 border-2 border-rose-400/40 shadow-xl items-center justify-center p-3"
                   >
-                    <Image
-                      source={{ uri: userAvatar || ANIMATED_AVATARS[0].url }}
+                    <AvatarImage
+                      url={userAvatar}
                       className="w-24 h-24"
                       resizeMode="contain"
                     />
@@ -668,8 +686,9 @@ export default function Profile() {
 
                   {/* Right Image (Partner's 3D Avatar) */}
                   <View className="absolute left-1/2 ml-[-12px] bg-teal-950/80 dark:bg-[#132321] rounded-t-[40px] rounded-bl-[40px] rounded-br-[10px] overflow-hidden w-40 h-40 border-2 border-teal-400/40 shadow-xl items-center justify-center p-3">
-                    <Image
-                      source={{ uri: partnerAvatar || ANIMATED_AVATARS[1].url }}
+                    <AvatarImage
+                      url={partnerAvatar}
+                      defaultId="playful-panda-3d"
                       className="w-24 h-24"
                       resizeMode="contain"
                     />
@@ -701,8 +720,8 @@ export default function Profile() {
                   activeOpacity={0.9}
                   className="bg-slate-900 dark:bg-[#200e14] rounded-2xl overflow-hidden w-36 h-36 border-2 border-rose-400/40 shadow-xl items-center justify-center p-3"
                 >
-                  <Image
-                    source={{ uri: userAvatar || ANIMATED_AVATARS[0].url }}
+                  <AvatarImage
+                    url={userAvatar}
                     className="w-24 h-24"
                     resizeMode="contain"
                   />
@@ -876,28 +895,24 @@ export default function Profile() {
         <View className="px-6 mt-8">
           <View className="flex-row items-center justify-between mb-4">
             <View className="flex-row items-center">
-              <View className="bg-violet-100 dark:bg-violet-950/60 w-8 h-8 rounded-full items-center justify-center mr-3">
-                <Ionicons name="sparkles" size={14} color={isDark ? '#a78bfa' : '#7c3aed'} />
+              <View className="bg-rose-500/10 dark:bg-rose-950/40 w-8 h-8 rounded-full items-center justify-center mr-3">
+                <Ionicons name="sparkles" size={14} color="#FF296D" />
               </View>
-              <Text className="text-lg font-extrabold text-slate-900 dark:text-white tracking-tight">Suggest a Card</Text>
-            </View>
-            <View className="bg-violet-100 dark:bg-violet-900/40 px-2.5 py-1 rounded-full">
-              <Text className="text-[10px] font-bold text-violet-600 dark:text-violet-300 tracking-widest uppercase">For Admins</Text>
+              <Text className="text-lg font-extrabold text-slate-900 dark:text-white tracking-tight">Suggest a card</Text>
             </View>
           </View>
 
           <View style={{
-            backgroundColor: isDark ? '#7c2d12' : '#ff6b35',
+            backgroundColor: '#271318',
             borderRadius: 28,
             padding: 20,
-            transform: [{ translateY: -6 }],
-            shadowColor: '#ea580c',
+            shadowColor: '#FF296D',
             shadowOffset: { width: 0, height: 10 },
-            shadowOpacity: isDark ? 0.5 : 0.45,
+            shadowOpacity: 0.22,
             shadowRadius: 18,
-            elevation: 10,
+            elevation: 4,
             borderWidth: 1,
-            borderColor: isDark ? '#c2410c' : '#fb923c',
+            borderColor: 'rgba(255,41,109,0.35)',
           }}>
 
             {submitted ? (
@@ -906,9 +921,9 @@ export default function Profile() {
                 <View style={{ width: 56, height: 56, borderRadius: 28, backgroundColor: 'rgba(255,255,255,0.25)', alignItems: 'center', justifyContent: 'center', marginBottom: 16 }}>
                   <Ionicons name="checkmark-circle" size={34} color="#fff" />
                 </View>
-                <Text style={{ fontSize: 16, fontWeight: '900', color: '#fff', letterSpacing: -0.5 }}>Thanks for the idea! ✨</Text>
+                <Text style={{ fontSize: 16, fontWeight: '900', color: '#fff', letterSpacing: -0.5 }}>Thanks! We read every idea.</Text>
                 <Text style={{ fontSize: 12, color: 'rgba(255,255,255,0.8)', fontWeight: '500', marginTop: 6, textAlign: 'center', paddingHorizontal: 16, lineHeight: 18 }}>
-                  Our team will review your suggestion and may add it to the deck.
+                  Your card idea has been sent.
                 </Text>
               </View>
             ) : (
@@ -927,14 +942,14 @@ export default function Profile() {
                         paddingVertical: 6,
                         borderRadius: 50,
                         borderWidth: 1.5,
-                        borderColor: selectedCategory === cat ? '#fff' : 'rgba(255,255,255,0.45)',
-                        backgroundColor: selectedCategory === cat ? '#fff' : 'rgba(255,255,255,0.15)',
+                        borderColor: selectedCategory === cat ? '#FF296D' : 'rgba(255,255,255,0.25)',
+                        backgroundColor: selectedCategory === cat ? '#FF296D' : 'rgba(255,255,255,0.06)',
                       }}
                     >
                       <Text style={{
                         fontSize: 12,
                         fontWeight: '700',
-                        color: selectedCategory === cat ? '#ea580c' : '#fff',
+                        color: selectedCategory === cat ? '#fff' : 'rgba(255,255,255,0.85)',
                       }}>
                         {cat}
                       </Text>
@@ -947,9 +962,9 @@ export default function Profile() {
                 {/* Text input */}
                 <View style={{
                   borderWidth: inputFocused ? 2 : 1.5,
-                  borderColor: inputFocused ? '#fff' : 'rgba(255,255,255,0.5)',
+                  borderColor: inputFocused ? '#FF296D' : 'rgba(255,255,255,0.18)',
                   borderRadius: 16,
-                  backgroundColor: 'rgba(255,255,255,0.2)',
+                  backgroundColor: 'rgba(255,255,255,0.06)',
                   padding: 14,
                   marginBottom: 14,
                 }}>
@@ -959,7 +974,7 @@ export default function Profile() {
                     onFocus={() => setInputFocused(true)}
                     onBlur={() => setInputFocused(false)}
                     placeholder="e.g. Write a love letter to each other and read them aloud..."
-                    placeholderTextColor="rgba(255,255,255,0.55)"
+                    placeholderTextColor="rgba(255,255,255,0.35)"
                     multiline
                     numberOfLines={3}
                     maxLength={300}
@@ -983,7 +998,7 @@ export default function Profile() {
                     onPress={handleSubmitSuggestion}
                     disabled={!suggestionText.trim()}
                     style={{
-                      backgroundColor: suggestionText.trim() ? '#fff' : 'rgba(255,255,255,0.25)',
+                      backgroundColor: suggestionText.trim() ? '#FF296D' : 'rgba(255,255,255,0.15)',
                       paddingHorizontal: 20,
                       paddingVertical: 10,
                       borderRadius: 50,
@@ -1000,14 +1015,14 @@ export default function Profile() {
                     <Ionicons
                       name="send"
                       size={14}
-                      color={suggestionText.trim() ? '#ea580c' : 'rgba(255,255,255,0.5)'}
+                      color={suggestionText.trim() ? '#fff' : 'rgba(255,255,255,0.5)'}
                     />
                     <Text style={{
-                      color: suggestionText.trim() ? '#ea580c' : 'rgba(255,255,255,0.5)',
+                      color: suggestionText.trim() ? '#fff' : 'rgba(255,255,255,0.5)',
                       fontSize: 13,
                       fontWeight: '800',
                     }}>
-                      Submit Idea
+                      Send idea
                     </Text>
                   </TouchableOpacity>
                 </View>
@@ -1045,7 +1060,12 @@ export default function Profile() {
               className="flex-row items-center justify-between py-5 border-b border-slate-100 dark:border-rose-950/20"
               onPress={() => {
                 Linking.openURL('https://api.mrcoder420.me/privacy').catch(() => {
-                  Alert.alert('Privacy Policy', 'Please visit https://api.mrcoder420.me/privacy to review our privacy terms.');
+                  setCustomAlert({
+                    visible: true,
+                    type: 'info',
+                    title: 'Privacy Policy',
+                    message: 'Please visit https://api.mrcoder420.me/privacy to review our privacy terms.',
+                  });
                 });
               }}
             >
@@ -1067,7 +1087,7 @@ export default function Profile() {
                 <Ionicons name="notifications" size={18} color={isDark ? "#fff" : "#857169"} />
                 <View className="ml-4 flex-1">
                   <Text className="text-sm font-bold text-slate-800 dark:text-white">Notifications</Text>
-                  <Text className="text-[11px] text-slate-500 dark:text-slate-400 font-medium mt-1 pr-4 leading-4">Daily reminders and dare alerts</Text>
+                  <Text className="text-[11px] text-slate-500 dark:text-slate-400 font-medium mt-1 pr-4 leading-4">Reminders and card alerts</Text>
                 </View>
               </View>
               <Ionicons name="chevron-forward" size={16} color="#cbd5e1" />
@@ -1075,15 +1095,24 @@ export default function Profile() {
 
             <TouchableOpacity 
               className="flex-row items-center justify-between py-5 border-b border-slate-100 dark:border-rose-950/20"
-              onPress={() => router.push('/modal')}
+              onPress={() => {
+                if (isPaidJourneyActiveProfile) {
+                  // @ts-ignore - journey-status route registered in root layout
+                  router.push('/journey-status');
+                } else {
+                  router.push('/modal');
+                }
+              }}
             >
               <View className="flex-row items-center flex-1">
                 <View className="w-8 h-8 rounded-full bg-rose-500/10 dark:bg-rose-950/40 items-center justify-center">
                   <Ionicons name="diamond-outline" size={18} color="#FF296D" />
                 </View>
                 <View className="ml-4 flex-1">
-                  <Text className="text-sm font-bold text-slate-800 dark:text-white">Compare Plans (Free vs Pro)</Text>
-                  <Text className="text-[11px] text-slate-500 dark:text-slate-400 font-medium mt-1 pr-4 leading-4">Unlimited dares, custom spice & full decks</Text>
+                  <Text className="text-sm font-bold text-slate-800 dark:text-white">Your journey</Text>
+                  <Text className="text-[11px] text-slate-500 dark:text-slate-400 font-medium mt-1 pr-4 leading-4">
+                    {isPaidJourneyActiveProfile ? `Day ${journeyDayProfile} of 30 · status and autopay` : 'Start your 30-day journey'}
+                  </Text>
                 </View>
               </View>
               <Ionicons name="chevron-forward" size={16} color="#cbd5e1" />
@@ -1100,7 +1129,7 @@ export default function Profile() {
                 </View>
                 <View className="ml-4 flex-1">
                   <Text className="text-sm font-bold text-slate-800 dark:text-white">Welcome & Game Guide</Text>
-                  <Text className="text-[11px] text-slate-500 dark:text-slate-400 font-medium mt-1 pr-4 leading-4">Rules, room pairing, dares & coin rewards</Text>
+                  <Text className="text-[11px] text-slate-500 dark:text-slate-400 font-medium mt-1 pr-4 leading-4">How to play, pairing and rules</Text>
                 </View>
               </View>
               <Ionicons name="chevron-forward" size={16} color="#cbd5e1" />
@@ -1121,27 +1150,23 @@ export default function Profile() {
             <TouchableOpacity 
               className="flex-row items-center justify-between py-5 border-b border-slate-100 dark:border-rose-950/20"
               onPress={() => {
-                Alert.alert(
-                  'Delete Account & Data',
-                  'Are you sure you want to permanently delete your account and all associated couples game data? This action cannot be undone.',
-                  [
-                    { text: 'Cancel', style: 'cancel' },
-                    {
-                      text: 'Delete Permanently',
-                      style: 'destructive',
-                      onPress: async () => {
-                        try {
-                          await logout();
-                          Alert.alert('Account Deleted', 'Your account and data have been removed from this device.');
-                          router.replace('/login');
-                        } catch (e) {
-                          await AsyncStorage.clear();
-                          router.replace('/login');
-                        }
-                      }
+                setCustomAlert({
+                  visible: true,
+                  type: 'warning',
+                  title: 'Delete Account & Data',
+                  message: 'Are you sure you want to permanently delete your account and all associated couples game data? This action cannot be undone.',
+                  confirmText: 'Delete Permanently',
+                  cancelText: 'Cancel',
+                  onConfirm: async () => {
+                    try {
+                      await logout();
+                      router.replace('/login');
+                    } catch (e) {
+                      await AsyncStorage.clear();
+                      router.replace('/login');
                     }
-                  ]
-                );
+                  },
+                });
               }}
             >
               <View className="flex-row items-center flex-1">
@@ -1158,21 +1183,18 @@ export default function Profile() {
             <TouchableOpacity 
               className="flex-row items-center justify-between py-5"
               onPress={() => {
-                Alert.alert(
-                  'Sign Out',
-                  'Are you sure you want to sign out?',
-                  [
-                    { text: 'Cancel', style: 'cancel' },
-                    {
-                      text: 'Sign Out',
-                      style: 'destructive',
-                      onPress: async () => {
-                        await logout();
-                        router.replace('/login');
-                      }
-                    }
-                  ]
-                );
+                setCustomAlert({
+                  visible: true,
+                  type: 'warning',
+                  title: 'Sign Out',
+                  message: 'Are you sure you want to sign out?',
+                  confirmText: 'Sign Out',
+                  cancelText: 'Cancel',
+                  onConfirm: async () => {
+                    await logout();
+                    router.replace('/login');
+                  },
+                });
               }}
             >
               <View className="flex-row items-center flex-1">
@@ -1268,7 +1290,7 @@ export default function Profile() {
             <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 20 }}>
               <View className="flex-row flex-wrap justify-between">
                 {filteredAvatars.map((item) => {
-                  const isSelected = userAvatar === item.url;
+                  const isSelected = normalizeAvatarUrl(userAvatar) === item.url;
                   return (
                     <TouchableOpacity
                       key={item.id}
@@ -1284,7 +1306,7 @@ export default function Profile() {
                         }`}
                       >
                         <Image
-                          source={{ uri: item.url }}
+                          source={AVATAR_LOCAL_IMAGES[item.id] ?? { uri: item.url }}
                           className="w-20 h-20"
                           resizeMode="contain"
                         />

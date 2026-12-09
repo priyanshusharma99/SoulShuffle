@@ -5,6 +5,7 @@ import Constants from 'expo-constants';
 import { router } from 'expo-router';
 import api from '@/services/api';
 import GameSocket from '@/services/socketService';
+import CustomAlertModal, { AlertConfig } from '@/components/CustomAlertModal';
 
 const isExpoGo =
   Constants.appOwnership === 'expo' ||
@@ -101,6 +102,7 @@ const setupAndroidChannel = async () => {
 export const NotificationProvider = ({ children }: { children: React.ReactNode }) => {
   const [unreadCount, setUnreadCount] = useState(0);
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
+  const [popupAlert, setPopupAlert] = useState<AlertConfig>({ visible: false, title: '', message: '' });
   const [isLoading, setIsLoading] = useState(false);
   const [expoPushToken, setExpoPushToken] = useState<string | null>(null);
   const shownNotificationIdsRef = useRef<Set<string>>(new Set());
@@ -340,7 +342,13 @@ export const NotificationProvider = ({ children }: { children: React.ReactNode }
           if (route === 'Popup') {
             router.push('/notifications');
             if (contentTitle || contentBody) {
-              Alert.alert(contentTitle || 'SoulShuffle Announcement', contentBody || '', [{ text: 'OK' }]);
+              setPopupAlert({
+                visible: true,
+                type: 'info',
+                title: contentTitle || 'SoulShuffle Announcement',
+                message: contentBody || '',
+                confirmText: 'OK',
+              });
             }
           } else if (route === 'History') {
             router.push('/(tabs)/history');
@@ -461,11 +469,13 @@ export const NotificationProvider = ({ children }: { children: React.ReactNode }
         notification.type === 'MANUAL_BROADCAST' ||
         notification.type === 'MANUAL_SINGLE'
       ) {
-        Alert.alert(
-          notification.title || 'SoulShuffle Announcement',
-          notification.body || '',
-          [{ text: 'OK' }]
-        );
+        setPopupAlert({
+          visible: true,
+          type: 'info',
+          title: notification.title || 'SoulShuffle Announcement',
+          message: notification.body || '',
+          confirmText: 'OK',
+        });
       }
     };
 
@@ -539,6 +549,10 @@ export const NotificationProvider = ({ children }: { children: React.ReactNode }
       }}
     >
       {children}
+      <CustomAlertModal
+        config={popupAlert}
+        onClose={() => setPopupAlert((prev) => ({ ...prev, visible: false }))}
+      />
     </NotificationContext.Provider>
   );
 };
