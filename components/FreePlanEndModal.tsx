@@ -6,6 +6,7 @@ import {
   TouchableOpacity,
   ScrollView,
   StyleSheet,
+  TextInput,
   ActivityIndicator,
   Alert,
   Platform,
@@ -161,6 +162,16 @@ export default function FreePlanEndModal({
   const [productId, setProductId] = useState<string>('soulshuffle_monthly_99');
   const [isProcessing, setIsProcessing] = useState(false);
   const [purchaseSuccess, setPurchaseSuccess] = useState(false);
+  const [couponInput, setCouponInput] = useState('');
+  const [couponLoading, setCouponLoading] = useState(false);
+  const [couponError, setCouponError] = useState('');
+  const [appliedCoupon, setAppliedCoupon] = useState<{
+    code: string;
+    discount_percent: number;
+    discounted_price: number;
+    original_price: number;
+    product_id: string;
+  } | null>(null);
   const [customAlert, setCustomAlert] = useState<any>({
     visible: false,
     title: '',
@@ -217,13 +228,36 @@ export default function FreePlanEndModal({
     }
   };
 
+  const effectivePriceLabel = appliedCoupon ? `₹${appliedCoupon.discounted_price}` : priceLabel;
+  const effectiveProductId = appliedCoupon?.product_id || productId;
+
+  const handleApplyCoupon = async () => {
+    const clean = couponInput.trim().toUpperCase();
+    if (!clean) return;
+    setCouponLoading(true);
+    setCouponError('');
+    try {
+      const numericBase = Number(String(priceLabel).replace(/[^0-9.]/g, '')) || 299;
+      const res = await api.post('/plans/validate-coupon', { code: clean, basePrice: numericBase });
+      if (res.data?.data?.valid) {
+        setAppliedCoupon(res.data.data);
+        triggerHaptic(Haptics.ImpactFeedbackStyle.Medium);
+      }
+    } catch (err: any) {
+      setAppliedCoupon(null);
+      setCouponError(err.response?.data?.message || 'Invalid coupon code');
+    } finally {
+      setCouponLoading(false);
+    }
+  };
+
   const executePurchase = async (oldRoomIdToLeave?: string | null) => {
     triggerHaptic(Haptics.ImpactFeedbackStyle.Medium);
     setIsProcessing(true);
 
     try {
       // 1. Open Google Play / App Store checkout (autopay vs one-time chosen inside gateway)
-      const res = await RevenueCatService.purchaseProduct(productId).catch(() => null);
+      const res = await RevenueCatService.purchaseProduct(effectiveProductId).catch(() => null);
       if (res && res.cancelled) {
         setIsProcessing(false);
         return;
@@ -433,9 +467,59 @@ export default function FreePlanEndModal({
               ))}
             </View>
 
+            {/* Coupon Code Box */}
+            <View style={styles.couponBox}>
+              <TextInput
+                value={couponInput}
+                onChangeText={(t) => {
+                  setCouponInput(t.toUpperCase());
+                  if (couponError) setCouponError('');
+                }}
+                placeholder="Have a coupon code?"
+                placeholderTextColor="#7A6E76"
+                autoCapitalize="characters"
+                editable={!appliedCoupon && !couponLoading}
+                style={styles.couponInput}
+              />
+              {appliedCoupon ? (
+                <TouchableOpacity
+                  onPress={() => {
+                    setAppliedCoupon(null);
+                    setCouponInput('');
+                    setCouponError('');
+                  }}
+                  style={styles.couponRemoveBtn}
+                >
+                  <Text style={styles.couponBtnText}>Remove</Text>
+                </TouchableOpacity>
+              ) : (
+                <TouchableOpacity
+                  onPress={handleApplyCoupon}
+                  disabled={couponLoading || !couponInput.trim()}
+                  style={[styles.couponApplyBtn, (!couponInput.trim() || couponLoading) && { opacity: 0.5 }]}
+                >
+                  <Text style={styles.couponBtnText}>{couponLoading ? '...' : 'Apply'}</Text>
+                </TouchableOpacity>
+              )}
+            </View>
+            {couponError ? <Text style={styles.couponErrorText}>{couponError}</Text> : null}
+            {appliedCoupon ? (
+              <Text style={styles.couponSuccessText}>
+                🎉 {appliedCoupon.code} applied ({appliedCoupon.discount_percent}% OFF)
+              </Text>
+            ) : null}
+
             {/* Price Line */}
             <Text style={styles.priceSummaryLine}>
-              <Text style={styles.priceSummaryBold}>{priceLabel}</Text> for your 30-day journey
+              {appliedCoupon ? (
+                <>
+                  <Text style={styles.strikePrice}>{priceLabel}</Text>{' '}
+                  <Text style={styles.priceSummaryBold}>{effectivePriceLabel}</Text>
+                </>
+              ) : (
+                <Text style={styles.priceSummaryBold}>{effectivePriceLabel}</Text>
+              )}{' '}
+              for your 30-day journey
             </Text>
           </ScrollView>
 
@@ -462,7 +546,7 @@ export default function FreePlanEndModal({
                   </>
                 ) : (
                   <Text style={styles.ctaText}>
-                    {copy.ctaPrefix} · {priceLabel}
+                    {copy.ctaPrefix} · {effectivePriceLabel}
                   </Text>
                 )}
               </LinearGradient>
@@ -743,5 +827,59 @@ const styles = StyleSheet.create({
     color: '#A79DA5',
     fontSize: 12.5,
     fontWeight: '700',
+  },
+  couponBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 12,
+    backgroundColor: '#160B10',
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 46, 126, 0.25)',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  couponInput: {
+    flex: 1,
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '700',
+    paddingVertical: 4,
+  },
+  couponApplyBtn: {
+    backgroundColor: '#FF2E7E',
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: 10,
+  },
+  couponRemoveBtn: {
+    backgroundColor: 'rgba(255,255,255,0.12)',
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 10,
+  },
+  couponBtnText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  couponErrorText: {
+    color: '#FB7185',
+    fontSize: 11,
+    textAlign: 'center',
+    marginTop: 5,
+  },
+  couponSuccessText: {
+    color: '#34D399',
+    fontSize: 11.5,
+    fontWeight: '700',
+    textAlign: 'center',
+    marginTop: 5,
+  },
+  strikePrice: {
+    color: '#8D828A',
+    fontSize: 14,
+    textDecorationLine: 'line-through',
   },
 });
